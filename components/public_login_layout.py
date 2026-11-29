@@ -29,10 +29,11 @@ header[data-testid="stHeader"], [data-testid="stSidebar"] { display:none!importa
 """
 
 
-def render_public_login_header(logo_data: str, eyebrow: str, title: str, description: str) -> None:
+def render_public_login_header(logo_data: str, eyebrow: str, title: str, description: str, *, staff: bool = False) -> None:
     apply_alert_theme()
     st.html(
         f"""{LOGIN_CSS}
+        {'<style>[data-testid="stMainBlockContainer"],.block-container{max-width:560px!important;padding:18px 18px 26px!important}.aq-login-header{max-width:560px}.aq-login-logo{width:132px;height:132px;margin:0 auto 2px}.aq-description{margin:8px auto 16px;line-height:1.5}.aq-title{font-size:clamp(30px,4vw,40px)}[data-testid="stForm"]{max-width:100%;margin:10px auto 0;padding:22px 24px 24px;border-radius:18px!important}[data-testid="stFormSubmitButton"] button{min-height:50px!important;margin-top:4px;font-size:15px!important}[data-testid="stVerticalBlock"]{gap:12px} [data-testid="stAlert"]{max-width:100%;margin:0 auto}@media(max-width:600px){[data-testid="stMainBlockContainer"],.block-container{padding:14px 16px 22px!important}[data-testid="stForm"]{padding:18px 16px 20px}.aq-login-logo{width:112px;height:112px}}</style>' if staff else ''}
         <div class="aq-login-header">
           <img src="{logo_data}" class="aq-login-logo" alt="AquaLoad Logo">
           <div class="aq-eyebrow">{eyebrow}</div>
