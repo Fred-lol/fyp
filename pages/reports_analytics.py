@@ -128,10 +128,6 @@ def render_reports(plans):
                 render_chart(bar_chart(box_df["Box Template"], box_df["Quantity"], "Boxes used", horizontal=True, counts=True), "report_boxes")
 
 
-        st.subheader("Validation", anchor=False)
-        for check in report["validation_checks"]:
-            st.write(f"✓ {check}")
-
         csv_bytes = report_csv_bytes(report_id, report=report)
         st.download_button(
             "Download Loading Report (CSV)",
