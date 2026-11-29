@@ -17,7 +17,8 @@ from components.tables import render_dataframe
 from components.navigation import staff_sidebar, require_staff
 from components.alert_theme import notification_css
 from components.feedback import flash
-from services.optimization_service import list_plans, get_plan, save_optimization, saved_weight_utilization
+from services.optimization_service import list_plans, get_plan, save_optimization
+from services.loading_geometry import loading_geometry_metrics
 
 
 def _preview_as_plan(result):
@@ -30,6 +31,7 @@ def _preview_as_plan(result):
         "internal_length": lorry["internal_length"],
         "internal_width": lorry["internal_width"],
         "internal_height": lorry["internal_height"],
+        "max_weight": lorry["max_weight"],
         "validation_result": "Valid",
         "orders": [{"order_id": order_id} for order_id in result["order_ids"]],
         "placements": result["placements"],
@@ -77,6 +79,12 @@ if not plan:
     st.info("This loading plan is no longer in the current 30-day view.")
     st.stop()
 
+try:
+    physical = loading_geometry_metrics(plan)
+except ValueError as error:
+    st.error(f"Cannot display this loading plan accurately: {error}")
+    st.stop()
+
 c1, c2, c3, c4, c5 = st.columns(5)
 c1.metric("Plan", "3D Preview" if is_preview else f"#{plan['plan_id']}")
 c2.metric("Lorry", plan["plate_number"])
@@ -112,6 +120,7 @@ scene_data = {
     } for p in plan["placements"]],
 }
 data_json = json.dumps(scene_data)
+camera_script = (PROJECT_DIR / "components" / "loading_camera.js").read_text(encoding="utf-8")
 
 three_html = f"""
 <!doctype html>
@@ -161,6 +170,7 @@ const data = {data_json};
 const viewer = document.getElementById('viewer');
 const selectedPanel = document.getElementById('selected');
 const legendPanel = document.getElementById('legend');
+{camera_script}
 
 async function start() {{
 try {{
@@ -186,23 +196,18 @@ try {{
   const controls=new OrbitControls(camera,renderer.domElement);
   controls.enableDamping=true; controls.dampingFactor=.08; controls.screenSpacePanning=true;
   const center=new THREE.Vector3(L/2,H/2,W/2);
-  function normalUp(){{camera.up.set(0,1,0);}}
-  function set3D(){{
-    normalUp();
-    const vertical=THREE.MathUtils.degToRad(camera.fov);
-    const horizontal=2*Math.atan(Math.tan(vertical/2)*camera.aspect);
-    const radius=Math.sqrt(L*L+W*W+H*H)/2;
-    const distance=radius/Math.sin(Math.min(vertical,horizontal)/2)*1.08;
-    const direction=new THREE.Vector3(.75,.75,1.7).normalize();
-    camera.far=Math.max(maxDim*20,distance+radius*3);camera.updateProjectionMatrix();
-    camera.position.copy(center).addScaledVector(direction,distance);
-    controls.target.copy(center);controls.update();
+  function fitView(direction, up){{
+    const fit=fitLoadingCamera(data.lorry,camera.aspect,camera.fov,direction,up);
+    camera.up.fromArray(up);camera.near=fit.near;camera.far=fit.far;
+    camera.position.fromArray(fit.position);camera.updateProjectionMatrix();
+    controls.target.fromArray(fit.target);controls.update();
   }}
+  function set3D(){{fitView([.75,.75,1.7],[0,1,0]);}}
   // Front = looking in through the rear loading gate. Side = the long
   // gate-to-deepest-end profile of the lorry.
-  function frontView(){{normalUp();camera.position.set(-maxDim*2.2,H/2,W/2);controls.target.copy(center);controls.update();}}
-  function sideView(){{normalUp();camera.position.set(L/2,H/2,W/2+maxDim*2.2);controls.target.copy(center);controls.update();}}
-  function topView(){{camera.up.set(0,0,-1);camera.position.set(L/2,H/2+maxDim*2.2,W/2);controls.target.set(L/2,0,W/2);controls.update();}}
+  function frontView(){{fitView([-1,0,0],[0,1,0]);}}
+  function sideView(){{fitView([0,0,1],[0,1,0]);}}
+  function topView(){{fitView([0,1,0],[0,0,-1]);}}
   set3D();
 
   scene.add(new THREE.HemisphereLight(0xffffff,0x21485b,2.1));
@@ -285,7 +290,14 @@ try {{
   }});
 
   function animate(){{requestAnimationFrame(animate);controls.update();renderer.render(scene,camera);labelRenderer.render(scene,camera)}}animate();
-  window.addEventListener('resize',()=>{{camera.aspect=viewer.clientWidth/viewer.clientHeight;camera.updateProjectionMatrix();renderer.setSize(viewer.clientWidth,viewer.clientHeight);labelRenderer.setSize(viewer.clientWidth,viewer.clientHeight)}});
+  window.addEventListener('resize',()=>{{
+    if(!viewer.clientWidth || !viewer.clientHeight)return;
+    const direction=camera.position.clone().sub(controls.target).toArray();
+    camera.aspect=viewer.clientWidth/viewer.clientHeight;
+    renderer.setSize(viewer.clientWidth,viewer.clientHeight);
+    labelRenderer.setSize(viewer.clientWidth,viewer.clientHeight);
+    fitView(direction,camera.up.toArray());
+  }});
 }} catch(err) {{
   console.error(err);
   const message = document.createElement('div');
@@ -326,12 +338,12 @@ if is_preview:
             st.error(message)
 
 st.markdown("## Loading Summary")
-s1, s2, s3, s4 = st.columns(4)
-weight_capacity_used = saved_weight_utilization(plan)
-with s1: info_card("Weight Capacity Used", f"{weight_capacity_used:.1f}%")
-with s2: info_card("Loaded Weight", f"{float(plan['total_weight']):,.1f} kg")
-with s3: info_card("Remaining Weight", f"{float(plan['remaining_weight_capacity']):,.1f} kg")
+s1, s2, s3, s4, s5 = st.columns(5)
+with s1: info_card("Weight Capacity Used", f"{physical['weight_utilization']:.1f}%", f"Payload limit: {physical['max_weight']:,.0f} kg")
+with s2: info_card("Loaded Weight", f"{physical['loaded_weight']:,.1f} kg")
+with s3: info_card("Remaining Weight", f"{physical['remaining_weight']:,.1f} kg")
 with s4: info_card("Lorry Size", f"{plan['internal_length']:g} × {plan['internal_width']:g} × {plan['internal_height']:g} cm")
+with s5: info_card("Volume Used", f"{physical['volume_utilization']:.1f}%", f"{physical['used_volume_cm3']/1_000_000:,.3f} / {physical['cargo_volume_cm3']/1_000_000:,.3f} m³ · {physical['remaining_volume_cm3']/1_000_000:,.3f} m³ remaining")
 
 st.markdown("## Loading Sequence")
 st.caption("Sequence 1 is loaded first at the deepest available end and continues toward the rear loading gate.")
