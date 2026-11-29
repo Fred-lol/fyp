@@ -175,6 +175,7 @@ def staff_sidebar(keep_loading_preview=False):
         st.markdown("##### LOADING RESOURCES")
         st.page_link("pages/lorry_profiles.py", label="Lorry Profiles", icon=":material/local_shipping:")
         st.page_link("pages/box_profiles.py", label="Box Profiles", icon=":material/inventory_2:")
+        st.page_link("pages/collection_points.py", label="Collection Points", icon=":material/place:")
         st.markdown("##### LOADING PLANNING")
         st.page_link("pages/space_optimization.py", label="Space Optimization", icon=":material/grid_view:")
         st.page_link("pages/loading_visualization.py", label="3D Loading Plan", icon=":material/view_in_ar:")
