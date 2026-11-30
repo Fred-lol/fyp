@@ -33,6 +33,21 @@ st.set_page_config(
 )
 apply_alert_theme()
 
+# Registration redirects to Login on success. Clear the form when the customer
+# next returns, before its widgets are created; failed submissions keep inputs.
+if st.session_state.pop("registration_clear_form", False):
+    from components.form_state import reset_widget_state
+
+    reset_widget_state(
+        st.session_state,
+        remove_keys=(
+            "register_full_name", "register_email", "register_phone",
+            "register_address", "register_state", "register_city",
+            "register_password", "register_confirm_password",
+        ),
+        remove_prefixes=("register_postcode_",),
+    )
+
 
 # ============================================================
 # PROJECT PATH
@@ -860,6 +875,7 @@ if create_account:
                 # Registration completes here. The Customer is immediately
                 # taken back to Login instead of staying on this page.
                 st.session_state.registration_success = True
+                st.session_state.registration_clear_form = True
                 st.switch_page("pages/customer_login.py")
             else:
                 st.error(message)

@@ -10,6 +10,7 @@ if str(PROJECT_DIR) not in sys.path:
     sys.path.insert(0, str(PROJECT_DIR))
 
 from components.form_drafts import clear_draft
+from components.form_state import reset_widget_state
 from bootstrap import bootstrap_app
 from components.cards import info_card
 from components.navigation import require_staff, staff_sidebar
@@ -55,15 +56,19 @@ if st.session_state.pop("box_clear_add_inventory_form", False):
     st.session_state["add_box_quantity"] = 1
     st.session_state.pop("add_box_note", None)
 if st.session_state.pop("box_clear_template_form", False):
-    for key in list(st.session_state):
-        if key.startswith("new_box_name_preview_"):
-            st.session_state.pop(key, None)
-    st.session_state["new_box_capacity"] = None
-    st.session_state["new_box_length"] = 0.0
-    st.session_state["new_box_width"] = 0.0
-    st.session_state["new_box_height"] = 0.0
-    st.session_state["new_box_max_weight"] = 0.0
-    st.session_state["new_box_opening_quantity"] = 0
+    reset_widget_state(
+        st.session_state,
+        remove_prefixes=("new_box_name_preview_",),
+        defaults={
+            "new_box_capacity": None,
+            "new_box_length": 0.0,
+            "new_box_width": 0.0,
+            "new_box_height": 0.0,
+            "new_box_max_weight": 0.0,
+            "new_box_opening_quantity": 0,
+            "box_template_errors": {},
+        },
+    )
 
 if st.session_state.get("box_inventory_modal_state_version") != 1:
     st.session_state.pop("box_inventory_editing_id", None)
@@ -126,15 +131,7 @@ def _create_template():
     st.session_state.box_inventory_active_tab = "Manage Inventory"
     if ok:
         clear_draft(r"new_box_.*")
-        st.session_state["new_box_capacity"] = None
-        st.session_state["new_box_length"] = 0.0
-        st.session_state["new_box_width"] = 0.0
-        st.session_state["new_box_height"] = 0.0
-        st.session_state["new_box_max_weight"] = 0.0
-        st.session_state["new_box_opening_quantity"] = 0
-        for key in list(st.session_state):
-            if key.startswith("new_box_name_preview_"):
-                st.session_state.pop(key, None)
+        st.session_state.box_clear_template_form = True
         st.rerun(scope="app")
 
 

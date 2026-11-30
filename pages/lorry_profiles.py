@@ -9,6 +9,7 @@ if str(PROJECT_DIR) not in sys.path:
     sys.path.insert(0, str(PROJECT_DIR))
 
 from components.form_drafts import clear_draft
+from components.form_state import reset_widget_state
 from bootstrap import bootstrap_app
 from components.cards import empty_state, metric_card
 from components.display import friendly_datetime
@@ -36,12 +37,18 @@ require_staff()
 
 # Reset successful additions before Streamlit recreates the form widgets.
 if st.session_state.pop("lorry_clear_add_form", False):
-    st.session_state.pop("new_lorry_plate", None)
-    st.session_state["new_lorry_length"] = 0.0
-    st.session_state["new_lorry_width"] = 0.0
-    st.session_state["new_lorry_height"] = 0.0
-    st.session_state["new_lorry_max_weight"] = 0.0
-    st.session_state["new_lorry_status"] = MANUAL_LORRY_STATUSES[0]
+    reset_widget_state(
+        st.session_state,
+        remove_keys=("new_lorry_plate",),
+        defaults={
+            "new_lorry_length": 0.0,
+            "new_lorry_width": 0.0,
+            "new_lorry_height": 0.0,
+            "new_lorry_max_weight": 0.0,
+            "new_lorry_status": MANUAL_LORRY_STATUSES[0],
+            "lorry_add_errors": {},
+        },
+    )
 
 if st.session_state.get("lorry_profiles_modal_state_version") != 1:
     st.session_state.pop("lorry_editing_id", None)

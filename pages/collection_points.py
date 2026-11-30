@@ -11,6 +11,7 @@ if str(PROJECT_DIR) not in sys.path:
     sys.path.insert(0, str(PROJECT_DIR))
 
 from components.form_drafts import clear_draft
+from components.form_state import reset_widget_state
 from bootstrap import bootstrap_app
 from components.cards import metric_card
 from components.navigation import require_staff, staff_sidebar
@@ -25,6 +26,17 @@ st.set_page_config(page_title="Collection Points | AquaLoad", layout="wide")
 apply_theme()
 staff_sidebar()
 require_staff()
+
+# Successful saves close the dialog immediately. Clear only that form's widget
+# values at the start of the next run, before the dialog can be rendered again.
+if (reset_form_id := st.session_state.pop("point_form_reset_id", None)) is not None:
+    reset_widget_state(
+        st.session_state,
+        remove_keys=tuple(
+            f"point_{field}_{reset_form_id}"
+            for field in ("name", "address", "state", "city", "postcode")
+        ),
+    )
 
 st.markdown("""<style>
 /* Collection Points only: retain the portal theme and improve contrast. */
@@ -101,7 +113,8 @@ def _save(values, point):
     with st.spinner("Saving collection point..."):
         ok, errors = save_point(values, point_id)
     if ok:
-        clear_draft(rf"point_(name|address|city|state|postcode)_{point_id if point_id is not None else 'new'}")
+        form_id = point_id if point_id is not None else "new"
+        clear_draft(rf"point_(name|address|city|state|postcode)_{form_id}")
         _refresh()
         st.session_state.collection_point_feedback = [("success", "Collection point saved successfully.")]
         if warning:
@@ -109,6 +122,7 @@ def _save(values, point):
         st.session_state.pop("point_form_open", None)
         st.session_state.pop("point_form_initialized", None)
         st.session_state.pop("point_form_errors", None)
+        st.session_state.point_form_reset_id = form_id
         st.rerun()
     st.session_state.point_form_errors = errors
     st.rerun()

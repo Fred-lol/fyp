@@ -9,6 +9,7 @@ if str(PROJECT_DIR) not in sys.path:
     sys.path.insert(0, str(PROJECT_DIR))
 
 from components.form_drafts import clear_draft
+from components.form_state import reset_widget_state
 from bootstrap import bootstrap_app
 from components.theme import apply_theme, page_header
 from components.tables import render_dataframe
@@ -32,12 +33,17 @@ apply_theme(); staff_sidebar(); require_staff()
 # Submit callbacks run before the widgets are recreated. Clear successful form
 # state at the beginning of this rerun so Streamlit cannot replay old inputs.
 if st.session_state.pop("seafood_clear_add_form", False):
-    for key in ("new_seafood_name", "new_seafood_description", "new_seafood_image"):
-        st.session_state.pop(key, None)
-    st.session_state["new_seafood_category"] = SEAFOOD_CATEGORIES[0]
-    st.session_state["new_seafood_status"] = PRODUCT_STATUSES[0]
-    st.session_state["new_seafood_price"] = 0.0
-    st.session_state["new_seafood_stock"] = 0.0
+    reset_widget_state(
+        st.session_state,
+        remove_keys=("new_seafood_name", "new_seafood_description", "new_seafood_image"),
+        defaults={
+            "new_seafood_category": SEAFOOD_CATEGORIES[0],
+            "new_seafood_status": PRODUCT_STATUSES[0],
+            "new_seafood_price": 0.0,
+            "new_seafood_stock": 0.0,
+            "seafood_add_errors": {},
+        },
+    )
 if st.session_state.get("seafood_manage_modal_state_version") != 1:
     st.session_state.pop("seafood_editing_id", None)
     st.session_state.pop("seafood_deleting_id", None)
