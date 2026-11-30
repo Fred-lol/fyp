@@ -4,18 +4,18 @@ from components.design_system import PORTAL_CSS
 from components.feedback import render_flash
 
 LIGHT_VARS = """
-  --aq-navy:#063b63; --aq-dark:#031c35; --aq-blue:#087ab0; --aq-teal:#009c9a;
-  --aq-cyan:#00aeb7; --aq-seafoam:#e8fbf8; --aq-bg:#ffffff; --aq-bg2:#f5fbfd;
-  --aq-card:#ffffff; --aq-card2:#f9fcfd; --aq-text:#123b57; --aq-muted:#617b8d;
+  --aq-navy:#063b63; --aq-dark:#031c35; --aq-blue:#087ab0; --aq-teal:#007c78;
+  --aq-cyan:#087b87; --aq-seafoam:#e8fbf8; --aq-bg:#ffffff; --aq-bg2:#f5fbfd;
+  --aq-card:#ffffff; --aq-card2:#f9fcfd; --aq-text:#123b57; --aq-muted:#5b7486;
   --aq-border:#d7e6ec; --aq-gold:#d8a441; --aq-coral:#df7055;
   --aq-input:#ffffff; --aq-input-border:#111827; --aq-sidebar1:#052c4c; --aq-sidebar2:#063c59;
   --aq-sidebar-text:#f3fbfd; --aq-table:#ffffff; --aq-soft:#eef8fa;
   --aq-status-success-bg:#d9f5eb; --aq-status-success-text:#075f4d; --aq-status-warning-bg:#fff2cf; --aq-status-warning-text:#825700;
   --aq-status-info-bg:#dff3fb; --aq-status-info-text:#075a7e; --aq-status-danger-bg:#fde3e5; --aq-status-danger-text:#992b32;
-  --aq-primary-start:#087ead; --aq-primary-end:#0db4b9; --aq-on-primary:#ffffff;
-  --aq-primary-shadow:rgba(0,135,155,.18); --aq-primary-hover-start:#076f9b; --aq-primary-hover-end:#0ba2a8;
+  --aq-primary-start:#087ead; --aq-primary-end:#087f86; --aq-on-primary:#ffffff;
+  --aq-primary-shadow:rgba(0,135,155,.18); --aq-primary-hover-start:#076f9b; --aq-primary-hover-end:#087f86;
   --background-color:#ffffff!important; --secondary-background-color:#f5fbfd!important;
-  --text-color:#123b57!important; --primary-color:#009c9a!important;
+  --text-color:#123b57!important; --primary-color:#007c78!important;
 """
 
 DARK_VARS = """
@@ -90,9 +90,9 @@ button[data-testid="stPopoverButton"]:hover *,[data-testid="stPopover"]>button:h
 .stTextInput input,.stNumberInput input,.stTextArea textarea{border-radius:10px!important;border-color:var(--aq-input-border)!important;background:var(--aq-input)!important;color:var(--aq-text)!important;-webkit-text-fill-color:var(--aq-text)!important}
 .stTextInput [data-baseweb="input"],.stNumberInput [data-baseweb="input"],.stTextArea [data-baseweb="textarea"]{border:2px solid var(--aq-input-border)!important;border-radius:10px!important;background:var(--aq-input)!important;box-shadow:none!important}
 .stTextInput input:-webkit-autofill,.stTextInput input:-webkit-autofill:hover,.stTextInput input:-webkit-autofill:focus{border-color:var(--aq-input-border)!important;-webkit-text-fill-color:var(--aq-text)!important;caret-color:var(--aq-text)!important;-webkit-box-shadow:0 0 0 1000px var(--aq-input) inset!important;box-shadow:0 0 0 1000px var(--aq-input) inset!important;transition:background-color 9999s ease-out 0s!important}
-.stTextInput [data-baseweb="input"] button{background:var(--aq-input)!important;border-left:1px solid var(--aq-border)!important;color:#000000!important}
-.stTextInput [data-baseweb="input"] button svg,.stTextInput [data-baseweb="input"] button svg *{color:#000000!important;fill:#000000!important;stroke:#000000!important}
-.stTextInput input::placeholder,.stNumberInput input::placeholder,.stTextArea textarea::placeholder{color:var(--aq-muted)!important;opacity:.85!important;-webkit-text-fill-color:var(--aq-muted)!important}
+.stTextInput [data-baseweb="input"] button{background:var(--aq-input)!important;border-left:1px solid var(--aq-border)!important;color:var(--aq-text)!important}
+.stTextInput [data-baseweb="input"] button svg,.stTextInput [data-baseweb="input"] button svg *{color:var(--aq-text)!important;fill:currentColor!important;stroke:currentColor!important}
+.stTextInput input::placeholder,.stNumberInput input::placeholder,.stTextArea textarea::placeholder{color:var(--aq-muted)!important;opacity:1!important;-webkit-text-fill-color:var(--aq-muted)!important}
 .stTextInput label,.stNumberInput label,.stTextArea label,.stSelectbox label,.stMultiSelect label,.stRadio label{color:var(--aq-text)!important}
 .stTextInput label p,.stNumberInput label p,.stTextArea label p,.stSelectbox label p,.stMultiSelect label p,.stRadio label p,[data-testid="stWidgetLabel"] p{color:var(--aq-text)!important;font-size:.9rem!important;font-weight:700!important;line-height:1.35!important}
 .stCaption p,[data-testid="stCaptionContainer"] p{color:var(--aq-muted)!important;font-size:.83rem!important;line-height:1.45!important;opacity:1!important}
@@ -433,6 +433,92 @@ DARK_TABLE_TEXT_CSS = r"""
 """
 
 
+# Streamlit renders dropdowns, help tooltips and some dialog controls in
+# separate portal nodes. Those nodes do not consistently inherit the active
+# app theme, so keep their surfaces and text tied to the same AquaLoad tokens.
+# Keep this scoped to interactive overlays and controls; the dataframe grid's
+# white canvas and its own theme are deliberately left alone.
+ACCESSIBILITY_CSS = r"""
+/* Input affordances such as password visibility and clear buttons. */
+.stTextInput [data-baseweb="input"] button,
+.stTextInput [data-baseweb="input"] button svg,
+.stTextInput [data-baseweb="input"] button svg *{
+  color:var(--aq-text)!important;fill:currentColor!important;stroke:currentColor!important;opacity:1!important;
+}
+
+/* Native select, multiselect, date/time and menu popovers are mounted outside
+   the widget subtree in several supported Streamlit/BaseWeb versions. */
+[role="listbox"],
+[data-baseweb="tooltip"],[data-testid="stTooltip"],[data-testid="stTooltipContent"],[role="tooltip"]{
+  background:var(--aq-card)!important;color:var(--aq-text)!important;
+  border-color:var(--aq-border)!important;opacity:1!important;
+  box-shadow:0 8px 24px rgba(0,0,0,.16)!important;
+}
+[role="listbox"] :is(p,span,label,li,div),
+[data-baseweb="tooltip"] *,[data-testid="stTooltip"] *,[data-testid="stTooltipContent"] *,[role="tooltip"] *{
+  color:var(--aq-text)!important;-webkit-text-fill-color:currentColor!important;opacity:1!important;
+}
+[role="option"]{color:var(--aq-text)!important;opacity:1!important}
+[role="option"] *{color:var(--aq-text)!important;-webkit-text-fill-color:currentColor!important;opacity:1!important}
+[role="option"]:is(:hover,:focus-visible,[aria-selected="true"],[data-highlighted="true"]){
+  background:color-mix(in srgb,var(--aq-teal) 16%,var(--aq-card))!important;color:var(--aq-text)!important;
+}
+[role="option"]:is(:hover,:focus-visible,[aria-selected="true"],[data-highlighted="true"]) *{color:var(--aq-text)!important}
+[data-baseweb="select"] svg,[data-baseweb="select"] svg *{color:var(--aq-text)!important;fill:currentColor!important;stroke:currentColor!important;opacity:1!important}
+[data-baseweb="select"] input::placeholder{color:var(--aq-muted)!important;-webkit-text-fill-color:var(--aq-muted)!important;opacity:1!important}
+[data-baseweb="tag"]{background:var(--aq-soft)!important;border-color:var(--aq-border)!important;color:var(--aq-text)!important}
+[data-baseweb="tag"] *{color:var(--aq-text)!important;fill:currentColor!important;stroke:currentColor!important}
+/* Streamlit help icons ship with a fixed translucent navy SVG stroke. Override
+   that stroke so field guidance remains visible against the dark portal. */
+button[aria-label^="Help for"],button[data-testid="stTooltipIcon"]{color:var(--aq-muted)!important;opacity:1!important}
+button[aria-label^="Help for"] svg,button[aria-label^="Help for"] svg *,
+button[data-testid="stTooltipIcon"] svg,button[data-testid="stTooltipIcon"] svg *{
+  color:currentColor!important;stroke:currentColor!important;fill:none!important;opacity:1!important;
+}
+button[aria-label^="Help for"]:hover,button[data-testid="stTooltipIcon"]:hover{color:var(--aq-teal)!important}
+button[aria-label^="Help for"]:focus-visible,button[data-testid="stTooltipIcon"]:focus-visible{
+  outline:3px solid color-mix(in srgb,var(--aq-cyan) 78%,transparent)!important;outline-offset:2px!important;
+}
+
+/* Widget labels and choice controls need a visible state even when Streamlit
+   dims disabled values or the browser applies its own widget text colour. */
+[data-testid="stWidgetLabel"],
+[data-testid="stCheckbox"] label,[data-testid="stRadio"] label,
+[data-testid="stToggle"] label,[data-testid="stSlider"] label,
+[data-testid="stDateInput"] label,[data-testid="stTimeInput"] label{
+  color:var(--aq-text)!important;opacity:1!important;
+}
+[data-testid="stWidgetLabel"] *,
+[data-testid="stCheckbox"] label *,[data-testid="stRadio"] label *,
+[data-testid="stToggle"] label *,[data-testid="stSlider"] label *,
+[data-testid="stDateInput"] label *,[data-testid="stTimeInput"] label *{
+  color:inherit!important;opacity:1!important;
+}
+[data-testid="stCheckbox"] input:focus-visible + div,
+[data-testid="stRadio"] input:focus-visible + div,
+[data-testid="stToggle"] input:focus-visible + div{
+  outline:3px solid color-mix(in srgb,var(--aq-cyan) 72%,transparent)!important;outline-offset:2px!important;
+}
+[data-testid="stSelectbox"] [aria-disabled="true"],
+[data-testid="stMultiSelect"] [aria-disabled="true"],
+[data-testid="stDateInput"] input:disabled,[data-testid="stTimeInput"] input:disabled{
+  color:var(--aq-muted)!important;-webkit-text-fill-color:var(--aq-muted)!important;opacity:1!important;
+}
+[aria-invalid="true"]{border-color:var(--aq-status-danger-text)!important}
+
+/* Keyboard focus remains visible on navigation and non-button controls. */
+.stApp :is(a,button,[role="tab"],[role="button"],[role="checkbox"],[role="radio"],[role="switch"]):focus-visible{
+  outline:3px solid color-mix(in srgb,var(--aq-cyan) 78%,transparent)!important;outline-offset:2px!important;
+}
+
+/* Toasts and uncaught exception panels are separate live regions from stAlert. */
+[data-testid="stToast"]{background:var(--aq-info-surface)!important;color:var(--aq-info-ink)!important;border:1px solid var(--aq-info-line)!important;box-shadow:0 8px 24px rgba(0,0,0,.16)!important}
+[data-testid="stToast"] *{color:var(--aq-info-ink)!important;-webkit-text-fill-color:currentColor!important;opacity:1!important}
+[data-testid="stException"]{background:var(--aq-error-surface)!important;color:var(--aq-error-ink)!important;border:1px solid var(--aq-error-line)!important}
+[data-testid="stException"] :is(p,span,strong,code,pre){color:var(--aq-error-ink)!important;-webkit-text-fill-color:currentColor!important;opacity:1!important}
+"""
+
+
 def _theme_css(preference: str) -> str:
     preference = (preference or "System").title()
     if preference == "Dark":
@@ -447,7 +533,7 @@ def _theme_css(preference: str) -> str:
         root = f":root{{{LIGHT_VARS}}}@media (prefers-color-scheme: dark){{:root{{{DARK_VARS}}}}}"
         control_css = f"@media (prefers-color-scheme: dark){{{DARK_SEGMENTED_CONTROL_CSS}}}"
         table_css = f"@media (prefers-color-scheme: dark){{{DARK_TABLE_TEXT_CSS}}}"
-    return f"<style>{root}{BASE_CSS}{control_css}{UI_FOUNDATION_CSS}{PORTAL_CSS}{notification_css(preference)}{table_css}</style>"
+    return f"<style>{root}{BASE_CSS}{control_css}{UI_FOUNDATION_CSS}{PORTAL_CSS}{notification_css(preference)}{table_css}{ACCESSIBILITY_CSS}</style>"
 
 
 def apply_theme(preference=None):

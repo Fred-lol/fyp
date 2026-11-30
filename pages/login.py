@@ -233,7 +233,7 @@ header[data-testid="stHeader"] {
 
     margin-bottom: 8px;
 
-    color: #009ba4;
+    color: #007c78;
 
     font-size: 11px;
 
@@ -272,7 +272,7 @@ header[data-testid="stHeader"] {
         13px auto
         25px;
 
-    color: #6e8491;
+    color: #5b7486;
 
     font-size: 14px;
 
@@ -328,7 +328,7 @@ header[data-testid="stHeader"] {
 
     border-color: #83cbd0;
 
-    color: #008f97;
+    color: #007780;
 
     background: #f4fbfb;
 
@@ -431,7 +431,10 @@ header[data-testid="stHeader"] {
 .stTextInput input:focus {
 
     border-color:
-        #00a8af !important;
+        #087b82 !important;
+
+    outline: 2px solid #087b82 !important;
+    outline-offset: 1px !important;
 
     box-shadow:
         0 0 0 3px
@@ -442,6 +445,12 @@ header[data-testid="stHeader"] {
             0.08
         ) !important;
 
+}
+
+.stTextInput input::placeholder {
+    color: #5b7486 !important;
+    -webkit-text-fill-color: #5b7486 !important;
+    opacity: 1 !important;
 }
 
 
@@ -481,7 +490,7 @@ header[data-testid="stHeader"] {
         linear-gradient(
             135deg,
             #087ead,
-            #0db4b9
+            #087f86
         ) !important;
 
     font-size:
@@ -518,7 +527,7 @@ header[data-testid="stHeader"] {
         linear-gradient(
             135deg,
             #076f9b,
-            #0ba2a8
+            #087f86
         ) !important;
 
 }
@@ -534,7 +543,7 @@ header[data-testid="stHeader"] {
 
     padding-bottom: 5px;
 
-    color: #899da7;
+    color: #5b7486;
 
     text-align: center;
 

@@ -209,7 +209,7 @@ header[data-testid="stHeader"] {
 
     margin-bottom: 7px;
 
-    color: #009ba4;
+    color: #007c78;
 
     font-size: 11px;
 
@@ -245,7 +245,7 @@ header[data-testid="stHeader"] {
         12px auto
         24px;
 
-    color: #6e8491;
+    color: #5b7486;
 
     font-size: 14px;
 
@@ -361,6 +361,15 @@ header[data-testid="stHeader"] {
             175,
             0.08
         ) !important;
+
+    outline: 2px solid #087b82 !important;
+    outline-offset: 1px !important;
+}
+
+.stTextInput input::placeholder {
+    color: #5b7486 !important;
+    -webkit-text-fill-color: #5b7486 !important;
+    opacity: 1 !important;
 }
 
 
@@ -393,7 +402,7 @@ button[kind="primary"] {
         linear-gradient(
             135deg,
             #087ead,
-            #0db4b9
+            #087f86
         ) !important;
 
     font-size:
@@ -426,7 +435,7 @@ button[kind="primary"]:hover {
         linear-gradient(
             135deg,
             #076f9b,
-            #0ba2a8
+            #087f86
         ) !important;
 
     transform:
@@ -447,7 +456,7 @@ button[kind="primary"]:hover {
     padding-left: 3px;
 
     color:
-        #718791;
+        #5b7486;
 
     font-size: 10px;
 
@@ -464,7 +473,7 @@ button[kind="primary"]:hover {
     padding-left: 3px;
 
     color:
-        #13867c;
+        #007c78;
 
     font-size: 10px;
 
@@ -489,7 +498,7 @@ button[kind="primary"]:hover {
 .aq-login-link {
 
     color:
-        #128d99;
+        #007780;
 
     font-size:
         12px;
@@ -526,7 +535,7 @@ button[kind="primary"]:hover {
     padding-bottom: 5px;
 
     color:
-        #899da7;
+        #5b7486;
 
     text-align:
         center;
