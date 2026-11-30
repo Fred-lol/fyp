@@ -12,7 +12,6 @@ import streamlit as st
 from PIL import Image
 
 from database.schema import initialize_schema
-from services.box_service import ensure_box_templates
 
 
 PROJECT_DIR = Path(__file__).resolve().parent
@@ -90,7 +89,7 @@ if not getattr(st, "_aquaload_logo_icon_enabled", False):
 
 
 def bootstrap_app():
-    """Prepare Supabase PostgreSQL schema and fixed box templates without re-seeding demo data.
+    """Prepare the Supabase PostgreSQL schema without re-seeding app data.
 
     Demo/reference data is seeded explicitly by `python setup_database.py` so
     Staff changes are not silently overwritten on every Streamlit rerun.
@@ -99,4 +98,3 @@ def bootstrap_app():
     install_loading()
     ensure_tracking_api()
     initialize_schema()
-    ensure_box_templates()

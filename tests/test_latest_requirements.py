@@ -4,7 +4,7 @@ import unittest
 import database.db as db
 from database.testing import reset_test_database
 from services.auth_service import create_user
-from services.box_service import ensure_box_templates
+from services.box_service import create_box_template
 from services.product_service import add_product
 from services.order_service import (
     place_order,
@@ -23,9 +23,17 @@ from services.optimization_service import build_box_instances
 class LatestRequirementTests(unittest.TestCase):
     def setUp(self):
         reset_test_database()
-        ensure_box_templates()
+        for capacity, length, width, height in (
+            (35, 51, 34.5, 34),
+            (50, 67.5, 40.5, 36),
+            (75, 72, 48.5, 38.5),
+            (100, 82.5, 50, 41),
+        ):
+            created, message = create_box_template(
+                "ignored", capacity, length, width, height, capacity, 20
+            )
+            self.assertTrue(created, message)
         with db.db_session() as conn:
-            conn.execute("UPDATE box_profiles SET inventory_quantity=20")
             conn.execute(
                 """
                 INSERT INTO collection_points(point_name,city,state,postcode,latitude,longitude,status)

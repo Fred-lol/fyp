@@ -1,7 +1,6 @@
 from database.db import db_session
 from database.schema import initialize_schema
 from services.auth_service import create_user
-from services.box_service import ensure_box_templates
 from services.order_service import (
     place_order,
     update_order_status,
@@ -145,27 +144,6 @@ def seed_lorries():
             )
 
 
-def seed_boxes():
-    ensure_box_templates()
-    with db_session() as conn:
-        boxes = conn.execute("SELECT box_profile_id,inventory_quantity FROM box_profiles").fetchall()
-        for box in boxes:
-            movements = conn.execute(
-                "SELECT COUNT(*) c FROM box_inventory_movements WHERE box_profile_id=?",
-                (box["box_profile_id"],),
-            ).fetchone()["c"]
-            if int(movements or 0) == 0 and int(box["inventory_quantity"] or 0) == 0:
-                conn.execute(
-                    "UPDATE box_profiles SET inventory_quantity=40 WHERE box_profile_id=?",
-                    (box["box_profile_id"],),
-                )
-                conn.execute(
-                    "INSERT INTO box_inventory_movements(box_profile_id,quantity_change,movement_type,note) VALUES(?,?,?,?)",
-                    (box["box_profile_id"], 40, "Initial Stock", "Initial standardized box inventory."),
-                )
-
-
-
 def _ensure_demo_payment(order_id, customer_id):
     with db_session() as conn:
         existing = conn.execute("SELECT payment_id FROM payments WHERE order_id=?", (order_id,)).fetchone()
@@ -217,6 +195,11 @@ def seed_demo_workflow():
     staff_id = _user_id("admin.aquaload@gmail.com")
     if not customer_id or not staff_id:
         return
+    # Sample orders require staff-created box templates for recommendations.
+    # Do not create incomplete demo orders if Supabase has no templates yet.
+    with db_session() as conn:
+        if not conn.execute("SELECT 1 FROM box_profiles LIMIT 1").fetchone():
+            return
 
     orders = [
         _create_ready_demo_order(customer_id, staff_id, "AQUALOAD_DEMO_ORDER_50KG", [("Red Snapper", 50.0)]),
@@ -253,5 +236,4 @@ def seed_all():
     seed_users()
     seed_seafood()
     seed_lorries()
-    seed_boxes()
     seed_demo_workflow()

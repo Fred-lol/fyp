@@ -1,55 +1,8 @@
-from functools import lru_cache
-
 from database.db import db_session
-from database.schema import initialize_schema
-from constants import BOX_TEMPLATE_DEFAULTS, BOX_STATUSES
-
-
-@lru_cache(maxsize=1)
-def ensure_box_templates():
-    """Create fixed box templates once per server process.
-
-    Running this on every Streamlit interaction previously caused unrelated
-    pages to perform several database reads and writes before rendering.
-    """
-    initialize_schema()
-    with db_session() as conn:
-        for template in BOX_TEMPLATE_DEFAULTS:
-            existing = conn.execute(
-                "SELECT * FROM box_profiles WHERE box_name=?", (template["box_name"],)
-            ).fetchone()
-            if existing:
-                conn.execute(
-                    """
-                    UPDATE box_profiles
-                    SET capacity_litre=?, length=?, width=?, height=?,
-                        max_seafood_weight_kg=?, weight_parameter=?
-                    WHERE box_profile_id=?
-                    """,
-                    (
-                        template["capacity_litre"], template["length"], template["width"],
-                        template["height"], template["max_seafood_weight_kg"],
-                        template["max_seafood_weight_kg"], existing["box_profile_id"],
-                    ),
-                )
-            else:
-                conn.execute(
-                    """
-                    INSERT INTO box_profiles(
-                        box_name,capacity_litre,length,width,height,max_seafood_weight_kg,
-                        weight_parameter,inventory_quantity,status
-                    ) VALUES(?,?,?,?,?,?,?,?,?)
-                    """,
-                    (
-                        template["box_name"], template["capacity_litre"], template["length"],
-                        template["width"], template["height"], template["max_seafood_weight_kg"],
-                        template["max_seafood_weight_kg"], 0, "Active",
-                    ),
-                )
+from constants import BOX_STATUSES
 
 
 def list_boxes(status="All", search=""):
-    ensure_box_templates()
     sql = "SELECT * FROM box_profiles WHERE 1=1"
     params = []
     if status != "All":
@@ -64,7 +17,6 @@ def list_boxes(status="All", search=""):
 
 
 def get_box(box_profile_id):
-    ensure_box_templates()
     with db_session() as conn:
         row = conn.execute("SELECT * FROM box_profiles WHERE box_profile_id=?", (box_profile_id,)).fetchone()
     return dict(row) if row else None
@@ -96,7 +48,6 @@ def available_quantity(box_profile_id, exclude_order_id=None):
 
 def _list_inventory(status="Active", exclude_order_id=None):
     """Load templates and their active-order reservations in one query."""
-    ensure_box_templates()
     sql = """
         SELECT b.*, COALESCE(SUM(
             CASE
@@ -202,25 +153,53 @@ def create_box_template(
 
 
 def delete_box_template(box_profile_id):
-    """Delete a custom, unused template while keeping operational history safe."""
-    with db_session() as conn:
-        box = conn.execute(
-            "SELECT box_name FROM box_profiles WHERE box_profile_id=?", (box_profile_id,)
-        ).fetchone()
-        if not box:
-            return False, "Box template could not be found."
-        fixed_names = {template["box_name"].lower() for template in BOX_TEMPLATE_DEFAULTS}
-        if box["box_name"].lower() in fixed_names:
-            return False, "Standard AquaLoad box templates cannot be deleted. Set the template to Inactive instead."
-        for table_name in ("order_box_requirements", "box_placements"):
-            if conn.execute(
-                f"SELECT 1 FROM {table_name} WHERE box_profile_id=? LIMIT 1", (box_profile_id,)
-            ).fetchone():
-                return False, "This template is used in an order or loading plan. Set it to Inactive instead of deleting it."
-        # Custom templates can be removed along with their own stock-adjustment
-        # history when they have never been used operationally.
-        conn.execute("DELETE FROM box_inventory_movements WHERE box_profile_id=?", (box_profile_id,))
-        conn.execute("DELETE FROM box_profiles WHERE box_profile_id=?", (box_profile_id,))
+    """Permanently delete a template only when no stock or history references it."""
+    try:
+        with db_session() as conn:
+            box = conn.execute(
+                """
+                SELECT box_profile_id, box_name, inventory_quantity
+                FROM box_profiles WHERE box_profile_id=? FOR UPDATE
+                """,
+                (box_profile_id,),
+            ).fetchone()
+            if not box:
+                return False, "Box template could not be found."
+
+            if int(box["inventory_quantity"] or 0) != 0:
+                return False, "This template still has physical inventory. Set its quantity to 0 before deleting it."
+
+            reserved = conn.execute(
+                """
+                SELECT COALESCE(SUM(r.quantity), 0) AS quantity
+                FROM order_box_requirements r
+                JOIN seafood_orders o ON o.order_id=r.order_id
+                WHERE r.box_profile_id=?
+                  AND o.status NOT IN ('Completed', 'Cancelled')
+                """,
+                (box_profile_id,),
+            ).fetchone()
+            if int(reserved["quantity"] or 0) > 0:
+                return False, "This template is reserved by an active order and cannot be deleted."
+
+            for table_name, description in (
+                ("order_box_requirements", "order history"),
+                ("box_placements", "a saved loading plan"),
+            ):
+                if conn.execute(
+                    f"SELECT 1 FROM {table_name} WHERE box_profile_id=? LIMIT 1", (box_profile_id,)
+                ).fetchone():
+                    return False, f"This template has {description} and cannot be deleted."
+
+            # Inventory movements belong to the template and reference it by
+            # foreign key. Remove that ledger in the same transaction once the
+            # current stock and all operational references have been cleared.
+            conn.execute(
+                "DELETE FROM box_inventory_movements WHERE box_profile_id=?", (box_profile_id,)
+            )
+            conn.execute("DELETE FROM box_profiles WHERE box_profile_id=?", (box_profile_id,))
+    except Exception:
+        return False, "Unable to delete this box template. Please try again."
     return True, "Box template deleted permanently."
 
 

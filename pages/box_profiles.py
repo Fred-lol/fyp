@@ -31,6 +31,13 @@ apply_theme()
 staff_sidebar()
 require_staff()
 
+# Existing sessions may retain the old numeric widget default. Convert only
+# that legacy blank-form value once; retain entered capacities and drafts.
+if not st.session_state.get("box_capacity_empty_default_migrated"):
+    if st.session_state.get("new_box_capacity") in (0, 1) and not st.session_state.get("box_template_errors"):
+        st.session_state["new_box_capacity"] = None
+    st.session_state["box_capacity_empty_default_migrated"] = True
+
 # Form callbacks run before widgets are recreated. Reset successful forms at
 # the beginning of the rerun; invalid submissions deliberately retain inputs.
 if st.session_state.pop("box_clear_add_inventory_form", False):
@@ -40,7 +47,7 @@ if st.session_state.pop("box_clear_template_form", False):
     for key in list(st.session_state):
         if key.startswith("new_box_name_preview_"):
             st.session_state.pop(key, None)
-    st.session_state["new_box_capacity"] = 0
+    st.session_state["new_box_capacity"] = None
     st.session_state["new_box_length"] = 0.0
     st.session_state["new_box_width"] = 0.0
     st.session_state["new_box_height"] = 0.0
@@ -72,16 +79,18 @@ def _add_boxes(box_id):
 
 def _create_template():
     capacity = st.session_state.get("new_box_capacity", 0)
-    name = f"{int(capacity)}L Insulated Box" if int(capacity or 0) > 0 else ""
+    try:
+        capacity = int(capacity) if capacity is not None else None
+    except (TypeError, ValueError, OverflowError):
+        capacity = None
+    name = f"{capacity}L Insulated Box" if capacity is not None and capacity > 0 else ""
     length = st.session_state.get("new_box_length", 0.0)
     width = st.session_state.get("new_box_width", 0.0)
     height = st.session_state.get("new_box_height", 0.0)
     max_weight = st.session_state.get("new_box_max_weight", 0.0)
     opening_quantity = st.session_state.get("new_box_opening_quantity", 0)
     errors = {}
-    if not name:
-        errors["name"] = "Enter a clear template name, for example “120L Insulated Box”."
-    if capacity <= 0:
+    if capacity is None or capacity <= 0:
         errors["capacity"] = "Capacity must be at least 1 litre."
     if length <= 0:
         errors["length"] = "Length must be greater than 0 cm."
@@ -113,7 +122,7 @@ def _create_template():
     st.session_state.box_inventory_active_tab = "Manage Inventory"
     if ok:
         clear_draft(r"new_box_.*")
-        st.session_state["new_box_capacity"] = 0
+        st.session_state["new_box_capacity"] = None
         st.session_state["new_box_length"] = 0.0
         st.session_state["new_box_width"] = 0.0
         st.session_state["new_box_height"] = 0.0
@@ -157,16 +166,18 @@ def _render_template_creator():
     left, right = st.columns(2)
     with left:
         capacity = st.number_input(
-            "Capacity (litres)", min_value=0, value=0, step=1,
+            "Capacity (litres)", min_value=0, value=None, step=1,
+            placeholder="Enter capacity in litres",
             key="new_box_capacity", on_change=_capacity_changed,
         )
         _template_field_feedback("capacity", "Required. Must be 1 litre or more.")
-        generated_name = f"{int(capacity)}L Insulated Box" if capacity > 0 else ""
+        capacity_value = int(capacity) if capacity is not None and capacity > 0 else 0
+        generated_name = f"{capacity_value}L Insulated Box" if capacity_value else ""
         st.text_input(
-            "Template name", value=generated_name, placeholder="Generated from capacity",
-            disabled=True, key=f"new_box_name_preview_{int(capacity)}",
+            "Template name", value=generated_name,
+            disabled=True, key=f"new_box_name_preview_{capacity_value}",
         )
-        _template_field_feedback("name", "Generated automatically from capacity.")
+        _template_field_feedback("name", "Generated automatically after a valid capacity is entered.")
         st.number_input("Opening quantity", min_value=0, value=0, step=1, key="new_box_opening_quantity")
         _template_field_feedback("opening_quantity", "Use 0 if no physical boxes are available yet.")
     with right:
@@ -304,7 +315,7 @@ def _show_delete_dialog(box):
     box_id = box["box_profile_id"]
     _show_feedback("box_inventory_dialog_message")
     st.warning(
-        f"Delete {box['box_name']} permanently? This cannot be undone. Templates with inventory or order history are protected."
+        f"Delete {box['box_name']} permanently? Stock, active reservations, order history, and loading-plan references must be cleared first. Its inventory movement history will also be deleted."
     )
     st.checkbox(
         "I understand this action permanently deletes the box template.",
@@ -327,8 +338,7 @@ page_header(
 
 boxes = list_all_box_inventory()
 if not boxes:
-    st.error("No box templates are configured.")
-    st.stop()
+    st.info("No box templates have been created yet. Add a template to begin managing box inventory.")
 
 metric_columns = st.columns(3)
 with metric_columns[0]:
@@ -371,8 +381,8 @@ with add_tab:
 with manage_tab:
     _render_template_creator()
 
-    st.subheader("Inventory History", anchor=False)
-    st.caption("Update quantity or status using the edit icon. Custom templates without history can be deleted.")
+    st.subheader("Manage Boxes", anchor=False)
+    st.caption("Update box quantity or status. Permanently delete templates with no stock, reservations, orders, or loading plans.")
     table_rows = [{
         "size": f"{int(box['capacity_litre'])}L",
         "box_name": box["box_name"],
@@ -384,25 +394,28 @@ with manage_tab:
         "update": ":material/edit:",
         "delete": ":material/delete:",
     } for box in boxes]
-    render_dataframe(
-        pd.DataFrame(table_rows),
-        use_container_width=True,
-        hide_index=True,
-        column_config={
-            "update": st.column_config.ButtonColumn(
-                "Update", width="small", type="tertiary", help="Update quantity or status",
-                on_click=_edit_button_clicked, args=(boxes,), key="box_inventory_edit_click",
-            ),
-            "delete": st.column_config.ButtonColumn(
-                "Delete", width="small", type="tertiary", help="Delete this box template",
-                on_click=_delete_button_clicked, args=(boxes,), key="box_inventory_delete_click",
-            ),
-        },
-        column_order=[
-            "size", "box_name", "dimensions", "quantity", "reserved", "available", "status", "update", "delete"
-        ],
-        key="box_inventory_table",
-    )
+    if table_rows:
+        render_dataframe(
+            pd.DataFrame(table_rows),
+            use_container_width=True,
+            hide_index=True,
+            column_config={
+                "update": st.column_config.ButtonColumn(
+                    "Update", width="small", type="tertiary", help="Update quantity or status",
+                    on_click=_edit_button_clicked, args=(boxes,), key="box_inventory_edit_click",
+                ),
+                "delete": st.column_config.ButtonColumn(
+                    "Delete", width="small", type="tertiary", help="Delete this box template",
+                    on_click=_delete_button_clicked, args=(boxes,), key="box_inventory_delete_click",
+                ),
+            },
+            column_order=[
+                "size", "box_name", "dimensions", "quantity", "reserved", "available", "status", "update", "delete"
+            ],
+            key="box_inventory_table",
+        )
+    else:
+        st.caption("No templates are available yet.")
 
     by_id = {box["box_profile_id"]: box for box in boxes}
     editing_id = st.session_state.get("box_inventory_editing_id")
