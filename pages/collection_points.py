@@ -1,4 +1,6 @@
 """Staff collection point directory. Existing order references are never deleted."""
+import html
+import re
 import sys
 from pathlib import Path
 
@@ -23,6 +25,40 @@ st.set_page_config(page_title="Collection Points | AquaLoad", layout="wide")
 apply_theme()
 staff_sidebar()
 require_staff()
+
+st.markdown("""<style>
+/* Collection Points only: retain the portal theme and improve contrast. */
+[class*="st-key-collection_point_card_"]{
+  background:var(--aq-card)!important;border:1px solid var(--aq-border)!important;
+  border-radius:14px!important;padding:14px 16px!important;
+}
+.aq-point-heading{display:flex;align-items:center;flex-wrap:wrap;gap:8px 12px;margin:0 0 5px}
+.aq-point-name{color:var(--aq-text)!important;font-size:1rem;font-weight:750;line-height:1.35;overflow-wrap:anywhere}
+.aq-point-status{display:inline-flex;align-items:center;padding:3px 9px;border-radius:999px;
+  font-size:.75rem;font-weight:750;line-height:1.35;white-space:nowrap}
+.aq-point-status.available{background:var(--aq-status-success-bg);color:var(--aq-status-success-text)!important}
+.aq-point-status.unavailable{background:var(--aq-status-warning-bg);color:var(--aq-status-warning-text)!important}
+.aq-point-address{color:var(--aq-text)!important;font-size:.88rem;line-height:1.5;
+  overflow-wrap:anywhere;white-space:normal;margin:0}
+.stApp [class*="st-key-collection_point_card_"] .stButton>button[kind="secondary"]{min-height:36px!important;
+  padding:6px 10px!important;font-size:.83rem!important;border:1px solid var(--aq-border)!important;
+  background:var(--aq-card2)!important;color:var(--aq-text)!important;box-shadow:none!important}
+.stApp [class*="st-key-collection_point_card_"] .stButton>button[kind="secondary"] *{color:var(--aq-text)!important}
+.stApp [class*="st-key-collection_point_card_"] .stButton>button[kind="secondary"]:hover{background:var(--aq-soft)!important;
+  border-color:var(--aq-teal)!important;color:var(--aq-text)!important}
+div[role="dialog"]:has(.aq-point-form-marker) [data-testid="stWidgetLabel"] p{
+  color:var(--aq-text)!important;font-size:.87rem!important;font-weight:700!important}
+div[role="dialog"]:has(.aq-point-form-marker) input,
+div[role="dialog"]:has(.aq-point-form-marker) [data-baseweb="select"]>div{
+  min-height:42px!important;background:var(--aq-input)!important;color:var(--aq-text)!important;
+  border:1px solid var(--aq-input-border)!important;border-radius:10px!important}
+div[role="dialog"]:has(.aq-point-form-marker) input::placeholder{color:var(--aq-muted)!important;opacity:1!important}
+div[role="dialog"]:has(.aq-point-form-marker) input:focus,
+div[role="dialog"]:has(.aq-point-form-marker) [data-baseweb="select"]>div:focus-within{
+  border-color:var(--aq-teal)!important;outline:2px solid color-mix(in srgb,var(--aq-teal) 28%,transparent)!important}
+div[role="dialog"]:has(.aq-point-form-marker) [data-testid="stAlert"]{margin:2px 0 4px!important}
+@media(max-width:640px){[class*="st-key-collection_point_card_"]{padding:12px!important}}
+</style>""", unsafe_allow_html=True)
 
 
 @st.cache_data(ttl=30, show_spinner=False)
@@ -103,9 +139,27 @@ def _field_error(errors, field):
         st.error(errors[field])
 
 
+def _display_address(point):
+    """Append missing location parts without repeating full-address segments."""
+    address = str(point.get("address") or "").strip().strip(",")
+    segments = [part.strip().casefold() for part in address.split(",")]
+    parts = [address] if address else []
+    city = str(point.get("city") or "").strip()
+    state = str(point.get("state") or "").strip()
+    postcode = str(point.get("postcode") or "").strip()
+    if city and city.casefold() not in segments:
+        parts.append(city)
+    if state and state.casefold() not in [re.sub(r"\s+\d{5}$", "", segment) for segment in segments]:
+        parts.append(state)
+    if postcode and not re.search(rf"(?<!\d){re.escape(postcode)}(?!\d)", address):
+        parts.append(postcode)
+    return ", ".join(parts)
+
+
 @st.dialog("Collection point", on_dismiss=_dismiss_point_form)
 def point_form(point=None):
     point = point or {}
+    st.markdown('<span class="aq-point-form-marker" hidden></span>', unsafe_allow_html=True)
     form_id = point.get("collection_point_id", "new")
     if st.session_state.get("point_form_initialized") != form_id:
         for field in ("name", "address", "state", "city", "postcode"):
@@ -181,23 +235,33 @@ if not rows:
     st.info("No collection points match your search.")
 else:
     for point in rows:
-        with st.container(border=True):
-            main, actions = st.columns([4, 1])
+        with st.container(border=True, key=f"collection_point_card_{point['collection_point_id']}"):
+            main, actions = st.columns([7, 2], vertical_alignment="center")
             with main:
-                st.markdown(f"**{point['point_name']}** · {point['status']}")
-                st.caption(f"{point['address'] or ''}, {point['city']}, {point['state']} {point['postcode'] or ''}")
+                status_class = "available" if point["status"] == "Available" else "unavailable"
+                st.markdown(
+                    '<div class="aq-point-heading">'
+                    f'<span class="aq-point-name">{html.escape(point["point_name"])}</span>'
+                    f'<span class="aq-point-status {status_class}">{html.escape(point["status"])}</span>'
+                    '</div>'
+                    f'<p class="aq-point-address">{html.escape(_display_address(point))}</p>',
+                    unsafe_allow_html=True,
+                )
             with actions:
-                if st.button("Edit", key=f"edit_point_{point['collection_point_id']}", use_container_width=True):
-                    st.session_state.point_form_open = point
+                edit_col, status_col = st.columns(2, gap="small")
+                with edit_col:
+                    if st.button("Edit", key=f"edit_point_{point['collection_point_id']}", use_container_width=True):
+                        st.session_state.point_form_open = point
                 target = "Unavailable" if point["status"] == "Available" else "Available"
-                if st.button("Deactivate" if target == "Unavailable" else "Activate",
-                             key=f"toggle_point_{point['collection_point_id']}", use_container_width=True):
-                    with st.spinner("Updating collection point..."):
-                        ok, message = set_point_status(point["collection_point_id"], target)
-                    st.session_state.collection_point_feedback = [("success" if ok else "error", message)]
-                    if ok:
-                        _refresh()
-                    st.rerun()
+                with status_col:
+                    if st.button("Deactivate" if target == "Unavailable" else "Activate",
+                                 key=f"toggle_point_{point['collection_point_id']}", use_container_width=True):
+                        with st.spinner("Updating collection point..."):
+                            ok, message = set_point_status(point["collection_point_id"], target)
+                        st.session_state.collection_point_feedback = [("success" if ok else "error", message)]
+                        if ok:
+                            _refresh()
+                        st.rerun()
     total = rows[0]["total_count"]
     st.caption(f"Showing {(page-1)*20+1}–{min(page*20,total)} of {total}")
     previous, next_page = st.columns(2)
