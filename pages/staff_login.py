@@ -20,7 +20,7 @@ st.set_page_config(page_title="Staff Login | AquaLoad", page_icon="S", layout="w
 logo_data = "data:image/png;base64," + base64.b64encode((PROJECT_DIR / "AquaLoad.png").read_bytes()).decode("utf-8")
 render_public_login_header(logo_data, "AquaLoad staff access", "Staff Portal Login", "Authorised AquaLoad staff can sign in to access warehouse, loading and supplier operations.")
 
-with st.form("staff_login_form", border=True):
+with st.form("staff_login_form", border=True, enter_to_submit=False):
     email = st.text_input("Staff email address", placeholder="Enter your staff email")
     password = st.text_input("Password", type="password", placeholder="Enter your password")
     submitted = st.form_submit_button("Login to Staff Portal", type="primary", use_container_width=True)

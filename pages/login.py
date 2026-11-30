@@ -717,6 +717,7 @@ with st.form(
     "aquaload_login_form",
     clear_on_submit=False,
     border=True,
+    enter_to_submit=False,
 ):
 
     email = st.text_input(

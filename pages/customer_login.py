@@ -23,7 +23,7 @@ render_public_login_header(logo_data, "AquaLoad customer access", "Customer Logi
 if reset_message := st.session_state.pop("password_reset_success", None):
     st.success(f"{reset_message} Please sign in with your new password.")
 
-with st.form("customer_login_form", border=True):
+with st.form("customer_login_form", border=True, enter_to_submit=False):
     email = st.text_input("Email address", placeholder="Enter your registered email")
     password = st.text_input("Password", type="password", placeholder="Enter your password")
     submitted = st.form_submit_button("Login to Customer Portal", type="primary", use_container_width=True)

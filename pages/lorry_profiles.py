@@ -260,7 +260,7 @@ with add_tab:
     _show_feedback("lorry_add_message")
     errors = st.session_state.get("lorry_add_errors", {})
     st.caption("Enter the usable internal dimensions. You can update this profile later from Manage Lorry Profiles.")
-    with st.form("add_lorry_form", border=True, clear_on_submit=False):
+    with st.form("add_lorry_form", border=True, clear_on_submit=False, enter_to_submit=False):
         st.text_input("Plate number", placeholder="Example: VAB 1234", max_chars=15, key="new_lorry_plate")
         _field_feedback(errors, "plate", "Standard: VAB 1234. Official special: MALAYSIA 1 or M_M 1. Diplomatic: 14-07-UN.")
         dimensions = st.columns(3)

@@ -46,6 +46,14 @@
     else {const target=event.target.closest('button');if(target){button=target;navigation=false;}}
   },true);
   const observer=new MutationObserver(update);
+  // Streamlit commits a text input on Enter even outside st.form. Submission
+  // is reserved for the visible action button; keep native editing and Tab.
+  window.addEventListener('keydown',event=>{
+    if(event.key==='Enter' && !event.isComposing && event.target instanceof HTMLInputElement){
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }
+  },true);
   observer.observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['data-test-script-state','data-test-connection-state']});
   update();
 })();

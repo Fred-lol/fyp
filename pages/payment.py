@@ -135,7 +135,7 @@ def render_payment(cart, point_id, total):
     field_error(errors, 'method')
     if method is None:
         st.info('Choose a payment method to see its required information.')
-    with st.form('demo_payment_form', border=False):
+    with st.form('demo_payment_form', border=False, enter_to_submit=False):
         details = {}
         if method == 'Credit / Debit Card':
             st.caption('Test cards only. Never enter a real card number or security code. No payment is processed.')

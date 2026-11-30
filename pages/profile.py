@@ -193,7 +193,7 @@ with security_tab:
             st.switch_page("pages/forgot_password.py")
 
 with appearance_tab:
-    with st.form("appearance_form", border=True):
+    with st.form("appearance_form", border=True, enter_to_submit=False):
         st.markdown("### Appearance")
         st.radio("Theme", THEME_PREFERENCES, horizontal=True, key=theme_widget_key)
         st.form_submit_button("Save Appearance", type="primary", use_container_width=True, on_click=_save_appearance_pre_render)

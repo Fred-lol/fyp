@@ -282,7 +282,7 @@ assignment_key = (tuple(assignment["plan_ids"]), tuple(assignment["order_ids"]),
 old_simulation = st.session_state.get(_simulation_key(selected_lorry_id))
 if old_simulation and old_simulation.get("assignment_key") != assignment_key:
     st.session_state.pop(_simulation_key(selected_lorry_id), None)
-with st.form("simulation_controls", border=False):
+with st.form("simulation_controls", border=False, enter_to_submit=False):
     selected_speed_label = st.selectbox("Simulation speed", list(SIMULATION_SPEEDS), index=1)
     selected_speed = SIMULATION_SPEEDS[selected_speed_label]
     preview_route = _road_route(

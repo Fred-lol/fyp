@@ -59,7 +59,7 @@ def _save(values, point_id):
 def point_form(point=None):
     point = point or {}
     form_id = point.get("collection_point_id", "new")
-    with st.form(f"collection_point_form_{form_id}", clear_on_submit=False):
+    with st.form(f"collection_point_form_{form_id}", clear_on_submit=False, enter_to_submit=False):
         name = st.text_input("Name", value=point.get("point_name") or "", max_chars=120, key=f"point_name_{form_id}")
         address = st.text_input("Full address", value=point.get("address") or "", max_chars=255, key=f"point_address_{form_id}")
         city, state, postcode = st.columns([2, 2, 1])

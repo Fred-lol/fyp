@@ -358,7 +358,7 @@ with tab_add:
     submitted = False
     with st.container(border=True):
         # Keep submitted values and the upload after validation errors.
-        with st.form("add_seafood_form", clear_on_submit=False):
+        with st.form("add_seafood_form", clear_on_submit=False, enter_to_submit=False):
             a, b = st.columns(2, gap="large")
             with a:
                 st.markdown("#### Product details")

@@ -75,9 +75,11 @@ def recovery_workspace():
         _steps_html(st.session_state.recovery_step)
         if st.session_state.recovery_step == 1:
             st.subheader("Confirm your email", anchor=False)
-            email = st.text_input("Email address", value=st.session_state.recovery_email, placeholder="name@example.com", autocomplete="email")
-            st.html('<div class="aq-field-help">Use the email address registered to your AquaLoad account.</div>')
-            if st.button("Request one-time passcode", type="primary", use_container_width=True):
+            with st.form("recovery_email_form", enter_to_submit=False, clear_on_submit=False, border=False):
+                email = st.text_input("Email address", value=st.session_state.recovery_email, placeholder="name@example.com", autocomplete="email")
+                st.html('<div class="aq-field-help">Use the email address registered to your AquaLoad account.</div>')
+                request_clicked = st.form_submit_button("Request one-time passcode", type="primary", use_container_width=True)
+            if request_clicked:
                 if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", email.strip()):
                     st.error("Enter a valid email address to continue.")
                 else:
@@ -96,8 +98,10 @@ def recovery_workspace():
             st.html(f'<div class="aq-email-display">{st.session_state.recovery_email}</div>')
             if not st.session_state.recovery_verified:
                 st.caption("Enter the six-digit passcode sent to this email address.")
-                otp = st.text_input("One-time passcode", placeholder="Enter the 6-digit code", max_chars=6, autocomplete="one-time-code")
-                if st.button("Verify passcode", type="primary", use_container_width=True):
+                with st.form("recovery_otp_form", enter_to_submit=False, clear_on_submit=False, border=False):
+                    otp = st.text_input("One-time passcode", placeholder="Enter the 6-digit code", max_chars=6, autocomplete="one-time-code")
+                    verify_clicked = st.form_submit_button("Verify passcode", type="primary", use_container_width=True)
+                if verify_clicked:
                     ok, message, token = verify_password_reset_otp(st.session_state.recovery_email, otp)
                     if ok:
                         st.session_state.recovery_verified = True
@@ -108,15 +112,12 @@ def recovery_workspace():
                         st.error(message)
             else:
                 st.success("Email verified. Create your new password below.")
-                new_password = st.text_input("New password", type="password", placeholder="Create a strong password", autocomplete="new-password")
-                render_password_feedback(new_password)
-                confirm_password = st.text_input("Confirm new password", type="password", placeholder="Enter the password again", autocomplete="new-password")
-                if confirm_password:
-                    if new_password == confirm_password and validate_password_strength(new_password)[0]:
-                        st.success("Passwords match and meet the security requirements.")
-                    elif new_password != confirm_password:
-                        st.warning("Passwords do not match.")
-                if st.button("Reset password", type="primary", use_container_width=True):
+                with st.form("recovery_reset_form", enter_to_submit=False, clear_on_submit=False, border=False):
+                    new_password = st.text_input("New password", type="password", placeholder="Create a strong password", autocomplete="new-password")
+                    confirm_password = st.text_input("Confirm new password", type="password", placeholder="Enter the password again", autocomplete="new-password")
+                    reset_clicked = st.form_submit_button("Reset password", type="primary", use_container_width=True)
+                if reset_clicked:
+                    render_password_feedback(new_password)
                     if new_password != confirm_password:
                         st.error("Passwords do not match.")
                     else:

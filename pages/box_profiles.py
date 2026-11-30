@@ -284,7 +284,7 @@ with add_tab:
         with a: info_card("Dimensions", f"{selected['length']:g} × {selected['width']:g} × {selected['height']:g} cm")
         with b: info_card("Maximum Weight", f"{selected['max_seafood_weight_kg']:g} kg")
         with c: info_card("Current Quantity", int(selected["inventory_quantity"] or 0))
-        with st.form("add_box_inventory_form", clear_on_submit=False):
+        with st.form("add_box_inventory_form", clear_on_submit=False, enter_to_submit=False):
             st.number_input("Quantity to add", min_value=1, value=1, step=1, key="add_box_quantity")
             st.text_input("Note (optional)", placeholder="Example: New box delivery", key="add_box_note")
             st.form_submit_button(
@@ -298,7 +298,7 @@ with add_tab:
 with manage_tab:
     st.subheader("Add Box Template", anchor=False)
     _show_feedback("box_inventory_manage_message")
-    with st.form("create_box_template_form", border=True, clear_on_submit=False):
+    with st.form("create_box_template_form", border=True, clear_on_submit=False, enter_to_submit=False):
         left, right = st.columns(2)
         with left:
             st.text_input("Template name", placeholder="Example: 120L Insulated Box", key="new_box_name")
