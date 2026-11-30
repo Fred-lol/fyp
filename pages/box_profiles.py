@@ -37,7 +37,9 @@ if st.session_state.pop("box_clear_add_inventory_form", False):
     st.session_state["add_box_quantity"] = 1
     st.session_state.pop("add_box_note", None)
 if st.session_state.pop("box_clear_template_form", False):
-    st.session_state.pop("new_box_name", None)
+    for key in list(st.session_state):
+        if key.startswith("new_box_name_preview_"):
+            st.session_state.pop(key, None)
     st.session_state["new_box_capacity"] = 0
     st.session_state["new_box_length"] = 0.0
     st.session_state["new_box_width"] = 0.0
@@ -69,8 +71,8 @@ def _add_boxes(box_id):
 
 
 def _create_template():
-    name = st.session_state.get("new_box_name", "").strip()
     capacity = st.session_state.get("new_box_capacity", 0)
+    name = f"{int(capacity)}L Insulated Box" if int(capacity or 0) > 0 else ""
     length = st.session_state.get("new_box_length", 0.0)
     width = st.session_state.get("new_box_width", 0.0)
     height = st.session_state.get("new_box_height", 0.0)
@@ -99,12 +101,44 @@ def _create_template():
     ok, message = create_box_template(
         name, capacity, length, width, height, max_weight, opening_quantity,
     )
-    st.session_state.box_template_errors = {"name": message} if not ok else {}
+    if ok:
+        st.session_state.box_template_errors = {}
+    elif "already exists for" in message.lower():
+        st.session_state.box_template_errors = {"capacity": message}
+    elif "template name" in message.lower() or "name '" in message.lower():
+        st.session_state.box_template_errors = {"name": message}
+    else:
+        st.session_state.box_template_errors = {}
     st.session_state.box_inventory_manage_message = ("success" if ok else "error", message)
     st.session_state.box_inventory_active_tab = "Manage Inventory"
     if ok:
         clear_draft(r"new_box_.*")
-        st.session_state.box_clear_template_form = True
+        st.session_state["new_box_capacity"] = 0
+        st.session_state["new_box_length"] = 0.0
+        st.session_state["new_box_width"] = 0.0
+        st.session_state["new_box_height"] = 0.0
+        st.session_state["new_box_max_weight"] = 0.0
+        st.session_state["new_box_opening_quantity"] = 0
+        for key in list(st.session_state):
+            if key.startswith("new_box_name_preview_"):
+                st.session_state.pop(key, None)
+
+
+def _capacity_changed():
+    """Remove stale capacity/name feedback while keeping all form values."""
+    # Disabled Streamlit inputs retain their prior value across reruns when
+    # their key stays fixed. Drop preview widget state before rendering the
+    # newly generated name.
+    for key in list(st.session_state):
+        if key.startswith("new_box_name_preview_"):
+            st.session_state.pop(key, None)
+    errors = st.session_state.get("box_template_errors", {})
+    for field in ("capacity", "name"):
+        errors.pop(field, None)
+    st.session_state.box_template_errors = errors
+    feedback = st.session_state.get("box_inventory_manage_message")
+    if feedback and feedback[0] == "error":
+        st.session_state.pop("box_inventory_manage_message", None)
 
 
 def _template_field_feedback(field, helper):
@@ -113,6 +147,45 @@ def _template_field_feedback(field, helper):
         st.error(message)
     else:
         st.caption(helper)
+
+
+@st.fragment
+def _render_template_creator():
+    """Keep capacity-derived naming responsive without rerunning the inventory table."""
+    st.subheader("Add Box Template", anchor=False)
+    _show_feedback("box_inventory_manage_message")
+    left, right = st.columns(2)
+    with left:
+        capacity = st.number_input(
+            "Capacity (litres)", min_value=0, value=0, step=1,
+            key="new_box_capacity", on_change=_capacity_changed,
+        )
+        _template_field_feedback("capacity", "Required. Must be 1 litre or more.")
+        generated_name = f"{int(capacity)}L Insulated Box" if capacity > 0 else ""
+        st.text_input(
+            "Template name", value=generated_name, placeholder="Generated from capacity",
+            disabled=True, key=f"new_box_name_preview_{int(capacity)}",
+        )
+        _template_field_feedback("name", "Generated automatically from capacity.")
+        st.number_input("Opening quantity", min_value=0, value=0, step=1, key="new_box_opening_quantity")
+        _template_field_feedback("opening_quantity", "Use 0 if no physical boxes are available yet.")
+    with right:
+        size_columns = st.columns(3)
+        with size_columns[0]:
+            st.number_input("Length (cm)", min_value=0.0, value=0.0, step=0.1, key="new_box_length")
+            _template_field_feedback("length", "More than 0 cm.")
+        with size_columns[1]:
+            st.number_input("Width (cm)", min_value=0.0, value=0.0, step=0.1, key="new_box_width")
+            _template_field_feedback("width", "More than 0 cm.")
+        with size_columns[2]:
+            st.number_input("Height (cm)", min_value=0.0, value=0.0, step=0.1, key="new_box_height")
+            _template_field_feedback("height", "More than 0 cm.")
+        st.number_input("Maximum seafood weight (kg)", min_value=0.0, value=0.0, step=0.1, key="new_box_max_weight")
+        _template_field_feedback("weight", "Use 0 only when the maximum weight is not set yet.")
+    st.button(
+        "Create box template", type="primary", use_container_width=True,
+        on_click=_create_template,
+    )
 
 
 def _open_edit(box_id):
@@ -296,31 +369,7 @@ with add_tab:
             )
 
 with manage_tab:
-    st.subheader("Add Box Template", anchor=False)
-    _show_feedback("box_inventory_manage_message")
-    with st.form("create_box_template_form", border=True, clear_on_submit=False, enter_to_submit=False):
-        left, right = st.columns(2)
-        with left:
-            st.text_input("Template name", placeholder="Example: 120L Insulated Box", key="new_box_name")
-            _template_field_feedback("name", "Required. Use a unique, descriptive name.")
-            st.number_input("Capacity (litres)", min_value=0, value=0, step=1, key="new_box_capacity")
-            _template_field_feedback("capacity", "Required. Must be 1 litre or more.")
-            st.number_input("Opening quantity", min_value=0, value=0, step=1, key="new_box_opening_quantity")
-            _template_field_feedback("opening_quantity", "Use 0 if no physical boxes are available yet.")
-        with right:
-            size_columns = st.columns(3)
-            with size_columns[0]:
-                st.number_input("Length (cm)", min_value=0.0, value=0.0, step=0.1, key="new_box_length")
-                _template_field_feedback("length", "More than 0 cm.")
-            with size_columns[1]:
-                st.number_input("Width (cm)", min_value=0.0, value=0.0, step=0.1, key="new_box_width")
-                _template_field_feedback("width", "More than 0 cm.")
-            with size_columns[2]:
-                st.number_input("Height (cm)", min_value=0.0, value=0.0, step=0.1, key="new_box_height")
-                _template_field_feedback("height", "More than 0 cm.")
-            st.number_input("Maximum seafood weight (kg)", min_value=0.0, value=0.0, step=0.1, key="new_box_max_weight")
-            _template_field_feedback("weight", "Use 0 only when the maximum weight is not set yet.")
-        st.form_submit_button("Create box template", type="primary", use_container_width=True, on_click=_create_template)
+    _render_template_creator()
 
     st.subheader("Inventory History", anchor=False)
     st.caption("Update quantity or status using the edit icon. Custom templates without history can be deleted.")

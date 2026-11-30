@@ -138,18 +138,24 @@ def create_box_template(
     box_name, capacity_litre, length, width, height, max_seafood_weight_kg,
     initial_quantity=0,
 ):
-    """Create a reusable staff-managed insulated-box template."""
-    box_name = (box_name or "").strip()
-    if not box_name:
-        return False, "Box template name is required."
+    """Create a reusable template with a capacity-derived canonical name.
+
+    ``box_name`` remains in the signature for compatibility with existing
+    callers, but is deliberately ignored so clients cannot save a name that
+    disagrees with the capacity.
+    """
     try:
-        capacity_litre = int(capacity_litre)
+        numeric_capacity = float(capacity_litre)
+        capacity_litre = int(numeric_capacity)
         initial_quantity = int(initial_quantity)
         length, width, height, max_seafood_weight_kg = map(
             float, (length, width, height, max_seafood_weight_kg)
         )
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return False, "Enter valid numeric box dimensions, capacity and weight."
+    if not numeric_capacity.is_integer():
+        return False, "Capacity must be a whole number of litres."
+    box_name = f"{capacity_litre}L Insulated Box"
     if capacity_litre <= 0 or initial_quantity < 0:
         return False, "Capacity must be positive and opening quantity cannot be negative."
     if min(length, width, height) <= 0 or max_seafood_weight_kg < 0:
@@ -157,11 +163,22 @@ def create_box_template(
 
     try:
         with db_session() as conn:
-            exists = conn.execute(
-                "SELECT 1 FROM box_profiles WHERE LOWER(box_name)=LOWER(?)", (box_name,)
+            # Serialize template creation so two staff submissions cannot
+            # simultaneously pass the duplicate-capacity check. The advisory
+            # lock is scoped to this operation and does not block inventory work.
+            conn.execute("SELECT pg_advisory_xact_lock(78451290)")
+            existing_capacity = conn.execute(
+                "SELECT box_profile_id FROM box_profiles WHERE capacity_litre=? LIMIT 1",
+                (capacity_litre,),
             ).fetchone()
-            if exists:
-                return False, "A box template with this name already exists."
+            if existing_capacity:
+                return False, f"A box template already exists for {capacity_litre}L capacity. Choose a different capacity."
+            existing_name = conn.execute(
+                "SELECT box_profile_id FROM box_profiles WHERE LOWER(box_name)=LOWER(?) LIMIT 1",
+                (box_name,),
+            ).fetchone()
+            if existing_name:
+                return False, f"The template name '{box_name}' is already in use. Choose a different capacity."
             box_id = conn.execute(
                 """INSERT INTO box_profiles(
                     box_name, capacity_litre, length, width, height,
@@ -180,7 +197,7 @@ def create_box_template(
                     (box_id, initial_quantity, "Opening Stock", "Opening stock when template was created."),
                 )
     except Exception:
-        return False, "Unable to create this box template. Please try a different name."
+        return False, "Unable to create this box template. Please try again."
     return True, "New box template created successfully."
 
 
