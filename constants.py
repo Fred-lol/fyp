@@ -76,3 +76,11 @@ EDITABLE_ORDER_STATUSES = {"Pending"}
 # A customer may cancel until the seafood has been loaded for delivery.
 CANCELLABLE_ORDER_STATUSES = {"Pending", "Confirmed", "Ready for Pickup", "Ready for Loading"}
 OPTIMIZATION_ELIGIBLE_STATUSES = {"Ready for Loading"}
+
+# Verified creation limits for reusable insulated seafood-box templates.
+BOX_TEMPLATE_LIMITS = {
+    "capacity_litre": (25, 350),
+    "length_cm": (30.0, 130.0),
+    "width_cm": (20.0, 90.0),
+    "height_cm": (20.0, 80.0),
+}

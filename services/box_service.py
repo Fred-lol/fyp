@@ -1,5 +1,53 @@
+import math
+
 from database.db import db_session
-from constants import BOX_STATUSES
+from constants import BOX_STATUSES, BOX_TEMPLATE_LIMITS
+
+
+def validate_box_template_values(
+    capacity_litre, length, width, height, max_seafood_weight_kg, opening_quantity,
+):
+    """Normalize and validate template values shared by UI and service writes."""
+    errors = {}
+    values = {}
+    capacity_min, capacity_max = BOX_TEMPLATE_LIMITS["capacity_litre"]
+    length_min, length_max = BOX_TEMPLATE_LIMITS["length_cm"]
+    width_min, width_max = BOX_TEMPLATE_LIMITS["width_cm"]
+    height_min, height_max = BOX_TEMPLATE_LIMITS["height_cm"]
+    specifications = (
+        ("capacity", capacity_litre, "capacity_litre", True, capacity_min, capacity_max,
+         "Capacity must be a whole number between 25 and 350 litres."),
+        ("length", length, "length", False, length_min, length_max,
+         "Length must be between 30 and 130 cm."),
+        ("width", width, "width", False, width_min, width_max,
+         "Width must be between 20 and 90 cm."),
+        ("height", height, "height", False, height_min, height_max,
+         "Height must be between 20 and 80 cm."),
+        ("max_weight", max_seafood_weight_kg, "max_seafood_weight_kg", False, 0, None,
+         "Maximum seafood weight must be non-negative. Enter the verified rating, or 0 if unspecified."),
+        ("opening_quantity", opening_quantity, "opening_quantity", True, 0, None,
+         "Opening quantity must be a non-negative whole number."),
+    )
+    for error_key, raw_value, value_key, whole, minimum, maximum, message in specifications:
+        try:
+            if raw_value is None or isinstance(raw_value, bool):
+                raise ValueError
+            number = float(raw_value)
+            if not math.isfinite(number):
+                raise ValueError
+        except (TypeError, ValueError, OverflowError):
+            errors[error_key] = message
+            continue
+
+        if whole and not number.is_integer():
+            errors[error_key] = message
+            continue
+        if number < minimum or (maximum is not None and number > maximum):
+            errors[error_key] = message
+            continue
+        values[value_key] = int(number) if whole else number
+
+    return (None, errors) if errors else (values, {})
 
 
 def list_boxes(status="All", search=""):
@@ -95,22 +143,18 @@ def create_box_template(
     callers, but is deliberately ignored so clients cannot save a name that
     disagrees with the capacity.
     """
-    try:
-        numeric_capacity = float(capacity_litre)
-        capacity_litre = int(numeric_capacity)
-        initial_quantity = int(initial_quantity)
-        length, width, height, max_seafood_weight_kg = map(
-            float, (length, width, height, max_seafood_weight_kg)
-        )
-    except (TypeError, ValueError, OverflowError):
-        return False, "Enter valid numeric box dimensions, capacity and weight."
-    if not numeric_capacity.is_integer():
-        return False, "Capacity must be a whole number of litres."
+    normalized, errors = validate_box_template_values(
+        capacity_litre, length, width, height, max_seafood_weight_kg, initial_quantity
+    )
+    if errors:
+        return False, next(iter(errors.values()))
+    capacity_litre = normalized["capacity_litre"]
+    initial_quantity = normalized["opening_quantity"]
+    length = normalized["length"]
+    width = normalized["width"]
+    height = normalized["height"]
+    max_seafood_weight_kg = normalized["max_seafood_weight_kg"]
     box_name = f"{capacity_litre}L Insulated Box"
-    if capacity_litre <= 0 or initial_quantity < 0:
-        return False, "Capacity must be positive and opening quantity cannot be negative."
-    if min(length, width, height) <= 0 or max_seafood_weight_kg < 0:
-        return False, "Dimensions must be greater than zero and maximum weight cannot be negative."
 
     try:
         with db_session() as conn:
@@ -205,8 +249,13 @@ def delete_box_template(box_profile_id):
 
 def add_inventory(box_profile_id, quantity, updated_by=None, note=""):
     try:
-        quantity = int(quantity)
-    except (TypeError, ValueError):
+        if isinstance(quantity, bool):
+            raise ValueError
+        number = float(quantity)
+        if not math.isfinite(number) or not number.is_integer():
+            raise ValueError
+        quantity = int(number)
+    except (TypeError, ValueError, OverflowError):
         return False, "Quantity must be a whole number."
     if quantity <= 0:
         return False, "Quantity to add must be greater than zero."
@@ -227,11 +276,16 @@ def add_inventory(box_profile_id, quantity, updated_by=None, note=""):
 
 def set_inventory(box_profile_id, quantity, updated_by=None, note=""):
     try:
-        quantity = int(quantity)
-    except (TypeError, ValueError):
+        if isinstance(quantity, bool):
+            raise ValueError
+        number = float(quantity)
+        if not math.isfinite(number) or not number.is_integer():
+            raise ValueError
+        quantity = int(number)
+    except (TypeError, ValueError, OverflowError):
         return False, "Quantity must be a whole number."
     if quantity < 0:
-        return False, "Inventory quantity cannot be negative."
+        return False, "Inventory quantity must be a non-negative whole number."
     reserved = reserved_quantity(box_profile_id)
     if quantity < reserved:
         return False, f"Inventory cannot be below {reserved} because those boxes are already required by active orders."

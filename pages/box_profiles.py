@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pandas as pd
 import streamlit as st
+from streamlit.runtime.scriptrunner import get_script_run_ctx
 
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 if str(PROJECT_DIR) not in sys.path:
@@ -14,7 +15,7 @@ from components.cards import info_card
 from components.navigation import require_staff, staff_sidebar
 from components.theme import apply_theme, page_header
 from components.tables import render_dataframe
-from constants import BOX_STATUSES
+from constants import BOX_STATUSES, BOX_TEMPLATE_LIMITS
 from services.box_service import (
     add_inventory,
     create_box_template,
@@ -22,21 +23,31 @@ from services.box_service import (
     list_all_box_inventory,
     set_box_status,
     set_inventory,
+    validate_box_template_values,
 )
 
 
 bootstrap_app()
 st.set_page_config(page_title="Box Management | AquaLoad", page_icon="📦", layout="wide")
 apply_theme()
+script_context = get_script_run_ctx()
+current_page_hash = script_context.page_script_hash if script_context else None
+entered_box_profiles_page = (
+    current_page_hash is not None
+    and st.session_state.get("_draft_page") != current_page_hash
+)
 staff_sidebar()
 require_staff()
 
-# Existing sessions may retain the old numeric widget default. Convert only
-# that legacy blank-form value once; retain entered capacities and drafts.
-if not st.session_state.get("box_capacity_empty_default_migrated"):
-    if st.session_state.get("new_box_capacity") in (0, 1) and not st.session_state.get("box_template_errors"):
-        st.session_state["new_box_capacity"] = None
-    st.session_state["box_capacity_empty_default_migrated"] = True
+if entered_box_profiles_page:
+    # Capacity and its generated name start fresh each time staff enter this
+    # page; other unfinished template fields remain available as drafts.
+    st.session_state["new_box_capacity"] = None
+    for key in list(st.session_state):
+        if key.startswith("new_box_name_preview_"):
+            st.session_state.pop(key, None)
+    st.session_state["box_template_errors"] = {}
+    clear_draft(r"new_box_capacity")
 
 # Form callbacks run before widgets are recreated. Reset successful forms at
 # the beginning of the rerun; invalid submissions deliberately retain inputs.
@@ -78,37 +89,30 @@ def _add_boxes(box_id):
 
 
 def _create_template():
-    capacity = st.session_state.get("new_box_capacity", 0)
-    try:
-        capacity = int(capacity) if capacity is not None else None
-    except (TypeError, ValueError, OverflowError):
-        capacity = None
-    name = f"{capacity}L Insulated Box" if capacity is not None and capacity > 0 else ""
+    capacity = st.session_state.get("new_box_capacity")
     length = st.session_state.get("new_box_length", 0.0)
     width = st.session_state.get("new_box_width", 0.0)
     height = st.session_state.get("new_box_height", 0.0)
     max_weight = st.session_state.get("new_box_max_weight", 0.0)
     opening_quantity = st.session_state.get("new_box_opening_quantity", 0)
-    errors = {}
-    if capacity is None or capacity <= 0:
-        errors["capacity"] = "Capacity must be at least 1 litre."
-    if length <= 0:
-        errors["length"] = "Length must be greater than 0 cm."
-    if width <= 0:
-        errors["width"] = "Width must be greater than 0 cm."
-    if height <= 0:
-        errors["height"] = "Height must be greater than 0 cm."
-    if max_weight < 0:
-        errors["weight"] = "Maximum seafood weight cannot be negative."
-    if opening_quantity < 0:
-        errors["opening_quantity"] = "Opening quantity cannot be negative."
+    normalized, errors = validate_box_template_values(
+        capacity, length, width, height, max_weight, opening_quantity
+    )
     if errors:
         st.session_state.box_template_errors = errors
         st.session_state.box_inventory_active_tab = "Manage Inventory"
         return
 
+    capacity = normalized["capacity_litre"]
+    name = f"{capacity}L Insulated Box"
     ok, message = create_box_template(
-        name, capacity, length, width, height, max_weight, opening_quantity,
+        name,
+        capacity,
+        normalized["length"],
+        normalized["width"],
+        normalized["height"],
+        normalized["max_seafood_weight_kg"],
+        normalized["opening_quantity"],
     )
     if ok:
         st.session_state.box_template_errors = {}
@@ -131,6 +135,7 @@ def _create_template():
         for key in list(st.session_state):
             if key.startswith("new_box_name_preview_"):
                 st.session_state.pop(key, None)
+        st.rerun(scope="app")
 
 
 def _capacity_changed():
@@ -167,32 +172,39 @@ def _render_template_creator():
     with left:
         capacity = st.number_input(
             "Capacity (litres)", min_value=0, value=None, step=1,
-            placeholder="Enter capacity in litres",
+            placeholder="Enter capacity",
             key="new_box_capacity", on_change=_capacity_changed,
         )
-        _template_field_feedback("capacity", "Required. Must be 1 litre or more.")
-        capacity_value = int(capacity) if capacity is not None and capacity > 0 else 0
-        generated_name = f"{capacity_value}L Insulated Box" if capacity_value else ""
+        _template_field_feedback("capacity", "Required. Enter a whole number from 25 to 350 litres.")
+        capacity_is_valid = (
+            capacity is not None
+            and float(capacity).is_integer()
+            and BOX_TEMPLATE_LIMITS["capacity_litre"][0]
+            <= capacity
+            <= BOX_TEMPLATE_LIMITS["capacity_litre"][1]
+        )
+        capacity_value = int(capacity) if capacity_is_valid else 0
+        generated_name = f"{capacity_value}L Insulated Box" if capacity_is_valid else ""
         st.text_input(
             "Template name", value=generated_name,
             disabled=True, key=f"new_box_name_preview_{capacity_value}",
         )
         _template_field_feedback("name", "Generated automatically after a valid capacity is entered.")
         st.number_input("Opening quantity", min_value=0, value=0, step=1, key="new_box_opening_quantity")
-        _template_field_feedback("opening_quantity", "Use 0 if no physical boxes are available yet.")
+        _template_field_feedback("opening_quantity", "Use a non-negative whole number; enter 0 if none are available yet.")
     with right:
         size_columns = st.columns(3)
         with size_columns[0]:
             st.number_input("Length (cm)", min_value=0.0, value=0.0, step=0.1, key="new_box_length")
-            _template_field_feedback("length", "More than 0 cm.")
+            _template_field_feedback("length", "Required. Enter 30–130 cm.")
         with size_columns[1]:
             st.number_input("Width (cm)", min_value=0.0, value=0.0, step=0.1, key="new_box_width")
-            _template_field_feedback("width", "More than 0 cm.")
+            _template_field_feedback("width", "Required. Enter 20–90 cm.")
         with size_columns[2]:
             st.number_input("Height (cm)", min_value=0.0, value=0.0, step=0.1, key="new_box_height")
-            _template_field_feedback("height", "More than 0 cm.")
+            _template_field_feedback("height", "Required. Enter 20–80 cm.")
         st.number_input("Maximum seafood weight (kg)", min_value=0.0, value=0.0, step=0.1, key="new_box_max_weight")
-        _template_field_feedback("weight", "Use 0 only when the maximum weight is not set yet.")
+        _template_field_feedback("max_weight", "Enter the verified load rating. Use 0 if it is unspecified.")
     st.button(
         "Create box template", type="primary", use_container_width=True,
         on_click=_create_template,
