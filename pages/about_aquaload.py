@@ -5,9 +5,11 @@ from pathlib import Path
 import streamlit as st
 
 from components.public_shell import PROJECT_DIR, render_homepage_footer, render_homepage_header
+from components.loading import install_loading
 
 
 st.set_page_config(page_title="About AquaLoad | AquaLoad", page_icon="AquaLoad.png", layout="wide")
+install_loading()
 render_homepage_header(active="About AquaLoad")
 
 photo = next(

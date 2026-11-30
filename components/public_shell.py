@@ -42,8 +42,6 @@ def _logo_data() -> str:
 
 def render_homepage_header(*, active: str = "Home", standalone: bool = True) -> None:
     """Render the same permanently light public header on every public page."""
-    from components.loading import install_loading
-    install_loading()
     st.html(PUBLIC_CSS)
     links = (("Home", "/"), ("About AquaLoad", "/about_aquaload"), ("Who We Serve", "/who_we_serve"))
     nav = "".join(

@@ -2,9 +2,11 @@
 import streamlit as st
 
 from components.public_shell import render_homepage_footer, render_homepage_header
+from components.loading import install_loading
 
 
 st.set_page_config(page_title="Who We Serve | AquaLoad", page_icon="AquaLoad.png", layout="wide")
+install_loading()
 render_homepage_header(active="Who We Serve")
 st.html(
     '<main class="aq-public-main">'
