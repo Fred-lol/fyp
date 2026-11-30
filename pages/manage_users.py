@@ -8,6 +8,7 @@ PROJECT_DIR = Path(__file__).resolve().parent.parent
 if str(PROJECT_DIR) not in sys.path:
     sys.path.insert(0, str(PROJECT_DIR))
 
+from components.form_drafts import clear_draft
 from bootstrap import bootstrap_app
 from components.cards import empty_state, metric_card
 from components.display import friendly_datetime
@@ -55,6 +56,7 @@ def _save_account_changes(user_id):
     ok, message = set_user_status(user_id, status)
     st.session_state.manage_users_message = ("success" if ok else "error", message)
     if ok:
+        clear_draft(rf"manage_status_{user_id}")
         st.session_state.pop("manage_users_editing_id", None)
         st.session_state.pop("manage_users_update_click", None)
         st.rerun(scope="app")

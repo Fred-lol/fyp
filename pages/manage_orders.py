@@ -8,6 +8,7 @@ PROJECT_DIR = Path(__file__).resolve().parent.parent
 if str(PROJECT_DIR) not in sys.path:
     sys.path.insert(0, str(PROJECT_DIR))
 
+from components.form_drafts import clear_draft
 from bootstrap import bootstrap_app
 from components.theme import apply_theme, page_header
 from components.tables import render_dataframe
@@ -61,7 +62,14 @@ def _manual_box_requirements(order_id, total_weight, current_quantities, updated
     """Keep box quantity edits inside a fragment instead of rerunning the whole page."""
     with st.expander("Adjust Box Requirement Manually"):
         st.caption("Manual selections recalculate seafood capacity immediately. Quantities cannot exceed available box inventory.")
-        inventory = list_box_inventory(exclude_order_id=order_id)
+        # Quantity widgets rerun this fragment on every edit. Keep the small
+        # inventory snapshot in session state so typing/selecting does not
+        # wait for another database query each time. The save service still
+        # locks and validates live inventory inside its transaction.
+        inventory_key = f"manual_box_inventory_{order_id}"
+        if inventory_key not in st.session_state:
+            st.session_state[inventory_key] = list_box_inventory(exclude_order_id=order_id)
+        inventory = st.session_state[inventory_key]
         selections = []
         if not inventory:
             st.error("No active box inventory is available for this order.")
@@ -110,9 +118,14 @@ def _manual_box_requirements(order_id, total_weight, current_quantities, updated
         ):
             ok, msg = set_manual_box_requirements(order_id, selections, updated_by)
             if ok:
+                clear_draft(rf"manual_box_{order_id}_\d+")
+                st.session_state.pop(inventory_key, None)
                 st.session_state.manage_orders_feedback = (order_id, "success", msg)
                 st.rerun(scope="app")
             else:
+                # Refresh after a failed save so changed inventory or template
+                # status is reflected immediately in the available quantities.
+                st.session_state[inventory_key] = list_box_inventory(exclude_order_id=order_id)
                 st.error(msg)
 
 
@@ -241,6 +254,9 @@ with right:
             int(req["box_profile_id"]): int(req["quantity"])
             for req in order.get("box_requirements", [])
         }
+        # A page visit/save refreshes inventory; fragment-only quantity edits
+        # reuse this snapshot and the save transaction checks live stock again.
+        st.session_state[f"manual_box_inventory_{selected_order_id}"] = list_box_inventory(exclude_order_id=selected_order_id)
         _manual_box_requirements(
             order["order_id"], total_weight, current_quantities, st.session_state.user_id
         )

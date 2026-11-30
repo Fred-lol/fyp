@@ -8,6 +8,7 @@ PROJECT_DIR = Path(__file__).resolve().parent.parent
 if str(PROJECT_DIR) not in sys.path:
     sys.path.insert(0, str(PROJECT_DIR))
 
+from components.form_drafts import clear_draft
 from bootstrap import bootstrap_app
 from components.theme import apply_theme, page_header
 from components.tables import render_dataframe
@@ -125,6 +126,7 @@ def _add_new_seafood():
     if ok:
         st.session_state.seafood_add_errors = {}
         st.session_state.seafood_add_message = ("success", message)
+        clear_draft(r"new_seafood_.*")
         st.session_state.seafood_clear_add_form = True
     elif "name" in message.lower() or "product" in message.lower():
         st.session_state.seafood_add_errors = {"name": message}
@@ -216,6 +218,7 @@ def _save_seafood_update(product):
         if not ok:
             st.session_state[f"seafood_update_errors_{product_id}"] = {"stock": message}
             return
+    clear_draft(rf"edit_seafood_(name|category|status|description|price|stock|stock_note)_{product_id}")
     st.session_state.seafood_manage_message = ("success", "Seafood product updated successfully.")
     st.session_state.seafood_active_tab = "Manage Seafood"
     st.session_state.pop("seafood_editing_id", None)
@@ -354,9 +357,8 @@ with tab_add:
     st.subheader("Add New Seafood", anchor=False)
     submitted = False
     with st.container(border=True):
-        # clear_on_submit clears the browser-held values too (including the
-        # file uploader), while the session-state reset above is a safeguard.
-        with st.form("add_seafood_form", clear_on_submit=True):
+        # Keep submitted values and the upload after validation errors.
+        with st.form("add_seafood_form", clear_on_submit=False):
             a, b = st.columns(2, gap="large")
             with a:
                 st.markdown("#### Product details")
@@ -380,7 +382,7 @@ with tab_add:
                 st.error(errors["form"])
             submitted = st.form_submit_button("Add seafood", type="primary", use_container_width=True)
 
-    # Run after the form has submitted. clear_on_submit resets the browser-held
-    # controls, while the session reset at the top protects the next rerun.
+    # Render fresh errors or clear the form only after a successful save.
     if submitted:
         _add_new_seafood()
+        st.rerun()

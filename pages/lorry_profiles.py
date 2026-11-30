@@ -8,6 +8,7 @@ PROJECT_DIR = Path(__file__).resolve().parent.parent
 if str(PROJECT_DIR) not in sys.path:
     sys.path.insert(0, str(PROJECT_DIR))
 
+from components.form_drafts import clear_draft
 from bootstrap import bootstrap_app
 from components.cards import empty_state, metric_card
 from components.display import friendly_datetime
@@ -96,6 +97,7 @@ def _save_new_lorry():
     if ok:
         st.session_state.lorry_add_errors = {}
         st.session_state.lorry_add_message = ("success", message)
+        clear_draft(r"new_lorry_.*")
         st.session_state.lorry_clear_add_form = True
     else:
         st.session_state.lorry_add_errors = {"plate": message}
@@ -133,6 +135,7 @@ def _save_lorry_update(lorry):
     if not ok:
         st.session_state.lorry_dialog_message = ("error", message)
         return
+    clear_draft(rf"edit_lorry_status_{lorry_id}")
     st.session_state.lorry_manage_message = ("success", message)
     st.session_state.lorry_profiles_active_tab = "Manage Lorry Profiles"
     st.session_state.pop("lorry_editing_id", None)
@@ -148,6 +151,7 @@ def _confirm_delete(lorry_id):
     if not ok:
         st.session_state.lorry_dialog_message = ("error", message)
         return
+    clear_draft(rf"edit_lorry_status_{lorry_id}")
     st.session_state.lorry_manage_message = ("success", message)
     st.session_state.lorry_profiles_active_tab = "Manage Lorry Profiles"
     st.session_state.pop("lorry_deleting_id", None)
@@ -256,7 +260,7 @@ with add_tab:
     _show_feedback("lorry_add_message")
     errors = st.session_state.get("lorry_add_errors", {})
     st.caption("Enter the usable internal dimensions. You can update this profile later from Manage Lorry Profiles.")
-    with st.form("add_lorry_form", border=True, clear_on_submit=True):
+    with st.form("add_lorry_form", border=True, clear_on_submit=False):
         st.text_input("Plate number", placeholder="Example: VAB 1234", max_chars=15, key="new_lorry_plate")
         _field_feedback(errors, "plate", "Standard: VAB 1234. Official special: MALAYSIA 1 or M_M 1. Diplomatic: 14-07-UN.")
         dimensions = st.columns(3)

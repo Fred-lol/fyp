@@ -129,6 +129,8 @@ def require_staff():
 
 def customer_sidebar():
     require_role(ROLES["CUSTOMER"])
+    from components.form_drafts import restore_drafts
+    restore_drafts()
     with st.sidebar:
         st.html(
             f'<div class="aq-sidebar-logo">'
@@ -151,6 +153,8 @@ def customer_sidebar():
 
 def staff_sidebar(keep_loading_preview=False):
     require_staff()
+    from components.form_drafts import restore_drafts
+    restore_drafts()
     # A generated plan is only a review draft. It must never remain available
     # after staff leave the 3D review page without approving it.
     if not keep_loading_preview:

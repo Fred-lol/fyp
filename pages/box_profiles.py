@@ -8,6 +8,7 @@ PROJECT_DIR = Path(__file__).resolve().parent.parent
 if str(PROJECT_DIR) not in sys.path:
     sys.path.insert(0, str(PROJECT_DIR))
 
+from components.form_drafts import clear_draft
 from bootstrap import bootstrap_app
 from components.cards import info_card
 from components.navigation import require_staff, staff_sidebar
@@ -63,6 +64,7 @@ def _add_boxes(box_id):
     st.session_state.box_inventory_add_message = ("success" if ok else "error", message)
     st.session_state.box_inventory_active_tab = "Add Boxes"
     if ok:
+        clear_draft(r"add_box_(quantity|note)")
         st.session_state.box_clear_add_inventory_form = True
 
 
@@ -101,6 +103,7 @@ def _create_template():
     st.session_state.box_inventory_manage_message = ("success" if ok else "error", message)
     st.session_state.box_inventory_active_tab = "Manage Inventory"
     if ok:
+        clear_draft(r"new_box_.*")
         st.session_state.box_clear_template_form = True
 
 
@@ -151,6 +154,7 @@ def _save_inventory_update(box):
             st.session_state.box_inventory_dialog_message = ("error", message)
             return
 
+    clear_draft(rf"edit_box_(quantity|status|note)_{box_id}")
     st.session_state.box_inventory_manage_message = ("success", "Box inventory updated successfully.")
     st.session_state.box_inventory_active_tab = "Manage Inventory"
     st.session_state.pop("box_inventory_editing_id", None)
@@ -280,7 +284,7 @@ with add_tab:
         with a: info_card("Dimensions", f"{selected['length']:g} × {selected['width']:g} × {selected['height']:g} cm")
         with b: info_card("Maximum Weight", f"{selected['max_seafood_weight_kg']:g} kg")
         with c: info_card("Current Quantity", int(selected["inventory_quantity"] or 0))
-        with st.form("add_box_inventory_form", clear_on_submit=True):
+        with st.form("add_box_inventory_form", clear_on_submit=False):
             st.number_input("Quantity to add", min_value=1, value=1, step=1, key="add_box_quantity")
             st.text_input("Note (optional)", placeholder="Example: New box delivery", key="add_box_note")
             st.form_submit_button(
@@ -294,7 +298,7 @@ with add_tab:
 with manage_tab:
     st.subheader("Add Box Template", anchor=False)
     _show_feedback("box_inventory_manage_message")
-    with st.form("create_box_template_form", border=True, clear_on_submit=True):
+    with st.form("create_box_template_form", border=True, clear_on_submit=False):
         left, right = st.columns(2)
         with left:
             st.text_input("Template name", placeholder="Example: 120L Insulated Box", key="new_box_name")

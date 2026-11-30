@@ -95,6 +95,8 @@ def bootstrap_app():
     Demo/reference data is seeded explicitly by `python setup_database.py` so
     Staff changes are not silently overwritten on every Streamlit rerun.
     """
+    from components.loading import install_loading
+    install_loading()
     ensure_tracking_api()
     initialize_schema()
     ensure_box_templates()

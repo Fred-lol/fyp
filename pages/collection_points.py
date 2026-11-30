@@ -8,6 +8,7 @@ PROJECT_DIR = Path(__file__).resolve().parent.parent
 if str(PROJECT_DIR) not in sys.path:
     sys.path.insert(0, str(PROJECT_DIR))
 
+from components.form_drafts import clear_draft
 from bootstrap import bootstrap_app
 from components.cards import metric_card
 from components.navigation import require_staff, staff_sidebar
@@ -46,6 +47,7 @@ def _save(values, point_id):
     with st.spinner("Saving collection point..."):
         ok, errors = save_point(values, point_id)
     if ok:
+        clear_draft(rf"point_(name|address|city|state|postcode|latitude|longitude)_{point_id if point_id is not None else 'new'}")
         _refresh()
         st.session_state.collection_point_feedback = ("success", "Collection point saved successfully.")
         st.rerun()
@@ -56,22 +58,24 @@ def _save(values, point_id):
 @st.dialog("Collection point")
 def point_form(point=None):
     point = point or {}
-    with st.form(f"collection_point_form_{point.get('collection_point_id', 'new')}"):
-        name = st.text_input("Name", value=point.get("point_name") or "", max_chars=120)
-        address = st.text_input("Full address", value=point.get("address") or "", max_chars=250)
+    form_id = point.get("collection_point_id", "new")
+    with st.form(f"collection_point_form_{form_id}", clear_on_submit=False):
+        name = st.text_input("Name", value=point.get("point_name") or "", max_chars=120, key=f"point_name_{form_id}")
+        address = st.text_input("Full address", value=point.get("address") or "", max_chars=255, key=f"point_address_{form_id}")
         city, state, postcode = st.columns([2, 2, 1])
         with city:
-            city_value = st.text_input("City", value=point.get("city") or "", max_chars=80)
+            city_value = st.text_input("City", value=point.get("city") or "", max_chars=80, key=f"point_city_{form_id}")
         with state:
             state_value = st.selectbox("State", [""] + MALAYSIA_STATES,
-                index=([""] + MALAYSIA_STATES).index(point.get("state") or "") if point.get("state") in MALAYSIA_STATES else 0)
+                index=([""] + MALAYSIA_STATES).index(point.get("state") or "") if point.get("state") in MALAYSIA_STATES else 0,
+                key=f"point_state_{form_id}")
         with postcode:
-            postcode_value = st.text_input("Postcode", value=point.get("postcode") or "", max_chars=5)
+            postcode_value = st.text_input("Postcode", value=point.get("postcode") or "", max_chars=5, key=f"point_postcode_{form_id}")
         lat_col, lon_col = st.columns(2)
         with lat_col:
-            latitude = st.text_input("Latitude (optional)", value="" if point.get("latitude") is None else str(point["latitude"]))
+            latitude = st.text_input("Latitude (optional)", value="" if point.get("latitude") is None else str(point["latitude"]), key=f"point_latitude_{form_id}")
         with lon_col:
-            longitude = st.text_input("Longitude (optional)", value="" if point.get("longitude") is None else str(point["longitude"]))
+            longitude = st.text_input("Longitude (optional)", value="" if point.get("longitude") is None else str(point["longitude"]), key=f"point_longitude_{form_id}")
         submitted = st.form_submit_button("Save collection point", type="primary", use_container_width=True)
     if submitted:
         _save(dict(point_name=name,address=address,city=city_value,state=state_value,

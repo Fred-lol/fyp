@@ -8,6 +8,7 @@ PROJECT_DIR = Path(__file__).resolve().parent.parent
 if str(PROJECT_DIR) not in sys.path:
     sys.path.insert(0, str(PROJECT_DIR))
 
+from components.form_drafts import clear_draft
 from bootstrap import bootstrap_app
 from components.navigation import customer_sidebar, require_login, staff_sidebar
 from components.theme import apply_theme, page_header
@@ -62,7 +63,8 @@ def _set_edit_values() -> None:
         "city": city,
         "postcode": postcode,
     }.items():
-        st.session_state[_key(name)] = value
+        if _key(name) not in st.session_state:
+            st.session_state[_key(name)] = value
     st.session_state[edit_key] = True
 
 
@@ -101,6 +103,7 @@ def _save_profile_pre_render() -> None:
     )
     st.session_state[result_key] = (ok, message)
     if ok:
+        clear_draft(rf"profile_(name|phone|address|state|city|postcode)_{user_id}")
         st.session_state.user_name = st.session_state.get(_key("name"), "").strip()
         st.session_state[edit_key] = False
 
@@ -114,6 +117,7 @@ def _save_appearance_pre_render() -> None:
 
 
 def _cancel_profile_edit() -> None:
+    clear_draft(rf"profile_(name|phone|address|state|city|postcode)_{user_id}")
     st.session_state[edit_key] = False
 
 
