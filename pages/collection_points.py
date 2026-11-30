@@ -14,7 +14,9 @@ from components.cards import metric_card
 from components.navigation import require_staff, staff_sidebar
 from components.theme import apply_theme, page_header
 from constants import MALAYSIA_STATES
+from services.collection_point_address import validate_collection_address, geocode_collection_address
 from services.collection_point_management import point_counts, search_points, save_point, set_point_status
+from services.location_service import cities_for_state, postcodes_for_city
 
 bootstrap_app()
 st.set_page_config(page_title="Collection Points | AquaLoad", layout="wide")
@@ -39,53 +41,116 @@ def _refresh():
 
 
 def _notice():
-    if message := st.session_state.pop("collection_point_feedback", None):
-        getattr(st, message[0])(message[1])
+    for kind, text in st.session_state.pop("collection_point_feedback", []):
+        getattr(st, kind)(text)
 
 
-def _save(values, point_id):
+def _save(values, point):
+    errors = validate_collection_address(values)
+    if errors:
+        st.session_state.point_form_errors = errors
+        st.rerun()
+    point_id = point.get("collection_point_id")
+    address_fields = ("point_name", "address", "city", "state", "postcode")
+    unchanged = point_id is not None and all(
+        str(values[key]).strip() == str(point.get(key) or "").strip() for key in address_fields
+    )
+    warning = None
+    if unchanged:
+        values["latitude"], values["longitude"] = point.get("latitude"), point.get("longitude")
+    else:
+        with st.spinner("Checking map location..."):
+            coordinates, warning = geocode_collection_address(*(str(values[key]).strip() for key in address_fields))
+        values["latitude"], values["longitude"] = coordinates if coordinates else (None, None)
     with st.spinner("Saving collection point..."):
         ok, errors = save_point(values, point_id)
     if ok:
-        clear_draft(rf"point_(name|address|city|state|postcode|latitude|longitude)_{point_id if point_id is not None else 'new'}")
+        clear_draft(rf"point_(name|address|city|state|postcode)_{point_id if point_id is not None else 'new'}")
         _refresh()
-        st.session_state.collection_point_feedback = ("success", "Collection point saved successfully.")
+        st.session_state.collection_point_feedback = [("success", "Collection point saved successfully.")]
+        if warning:
+            st.session_state.collection_point_feedback.append(("warning", warning))
+        st.session_state.pop("point_form_open", None)
+        st.session_state.pop("point_form_initialized", None)
+        st.session_state.pop("point_form_errors", None)
         st.rerun()
-    for field, message in errors.items():
-        st.error(f"{field.replace('_', ' ').capitalize()}: {message}")
+    st.session_state.point_form_errors = errors
+    st.rerun()
 
 
-@st.dialog("Collection point")
+def _dismiss_point_form():
+    st.session_state.pop("point_form_open", None)
+    st.session_state.pop("point_form_initialized", None)
+    st.session_state.pop("point_form_errors", None)
+
+
+def _point_state_changed(form_id):
+    st.session_state[f"point_city_{form_id}"] = ""
+    st.session_state[f"point_postcode_{form_id}"] = ""
+    st.session_state.pop("point_form_errors", None)
+
+
+def _point_city_changed(form_id):
+    state = st.session_state.get(f"point_state_{form_id}", "")
+    city = st.session_state.get(f"point_city_{form_id}", "")
+    postcodes = postcodes_for_city(state, city)
+    st.session_state[f"point_postcode_{form_id}"] = postcodes[0] if len(postcodes) == 1 else ""
+    st.session_state.pop("point_form_errors", None)
+
+
+def _field_error(errors, field):
+    if field in errors:
+        st.error(errors[field])
+
+
+@st.dialog("Collection point", on_dismiss=_dismiss_point_form)
 def point_form(point=None):
     point = point or {}
     form_id = point.get("collection_point_id", "new")
-    with st.form(f"collection_point_form_{form_id}", clear_on_submit=False, enter_to_submit=False):
-        name = st.text_input("Name", value=point.get("point_name") or "", max_chars=120, key=f"point_name_{form_id}")
-        address = st.text_input("Full address", value=point.get("address") or "", max_chars=255, key=f"point_address_{form_id}")
-        city, state, postcode = st.columns([2, 2, 1])
-        with city:
-            city_value = st.text_input("City", value=point.get("city") or "", max_chars=80, key=f"point_city_{form_id}")
-        with state:
-            state_value = st.selectbox("State", [""] + MALAYSIA_STATES,
-                index=([""] + MALAYSIA_STATES).index(point.get("state") or "") if point.get("state") in MALAYSIA_STATES else 0,
-                key=f"point_state_{form_id}")
-        with postcode:
-            postcode_value = st.text_input("Postcode", value=point.get("postcode") or "", max_chars=5, key=f"point_postcode_{form_id}")
-        lat_col, lon_col = st.columns(2)
-        with lat_col:
-            latitude = st.text_input("Latitude (optional)", value="" if point.get("latitude") is None else str(point["latitude"]), key=f"point_latitude_{form_id}")
-        with lon_col:
-            longitude = st.text_input("Longitude (optional)", value="" if point.get("longitude") is None else str(point["longitude"]), key=f"point_longitude_{form_id}")
-        submitted = st.form_submit_button("Save collection point", type="primary", use_container_width=True)
-    if submitted:
-        _save(dict(point_name=name,address=address,city=city_value,state=state_value,
-                   postcode=postcode_value,latitude=latitude,longitude=longitude), point.get("collection_point_id"))
+    if st.session_state.get("point_form_initialized") != form_id:
+        for field in ("name", "address", "state", "city", "postcode"):
+            source = "point_name" if field == "name" else field
+            st.session_state[f"point_{field}_{form_id}"] = str(point.get(source) or "")
+        st.session_state.point_form_initialized = form_id
+        st.session_state.pop("point_form_errors", None)
+    errors = st.session_state.get("point_form_errors", {})
+    name = st.text_input("Collection Point Name", max_chars=120, key=f"point_name_{form_id}")
+    _field_error(errors, "point_name")
+    address = st.text_input("Full Address", max_chars=255, key=f"point_address_{form_id}")
+    _field_error(errors, "address")
+    state_value = st.selectbox(
+        "State", [""] + MALAYSIA_STATES, key=f"point_state_{form_id}",
+        format_func=lambda value: value or "Select state", on_change=_point_state_changed, args=(form_id,),
+    )
+    _field_error(errors, "state")
+    city_options = cities_for_state(state_value) if state_value else []
+    city_key = f"point_city_{form_id}"
+    if st.session_state.get(city_key) not in city_options:
+        st.session_state[city_key] = ""
+    city_value = st.selectbox(
+        "City", [""] + city_options, key=city_key, disabled=not city_options,
+        format_func=lambda value: value or "Select city", on_change=_point_city_changed, args=(form_id,),
+    )
+    _field_error(errors, "city")
+    postcode_options = postcodes_for_city(state_value, city_value) if city_value else []
+    postcode_key = f"point_postcode_{form_id}"
+    if st.session_state.get(postcode_key) not in postcode_options:
+        st.session_state[postcode_key] = postcode_options[0] if len(postcode_options) == 1 else ""
+    postcode_value = st.selectbox(
+        "Postcode", [""] + postcode_options, key=postcode_key, disabled=not postcode_options,
+        format_func=lambda value: value or "Select postcode",
+    )
+    _field_error(errors, "postcode")
+    _field_error(errors, "general")
+    if st.button("Save collection point", type="primary", use_container_width=True, key=f"save_point_{form_id}"):
+        _save(dict(point_name=name, address=address, city=city_value, state=state_value,
+                   postcode=postcode_value), point)
 
 
 page_header("Collection Points", "Manage the locations customers can select for collection.", "Loading Resources")
 _notice()
 if st.button("Add Collection Point", type="primary", icon=":material/add:"):
-    point_form()
+    st.session_state.point_form_open = {}
 
 try:
     counts = _counts()
@@ -123,13 +188,13 @@ else:
                 st.caption(f"{point['address'] or ''}, {point['city']}, {point['state']} {point['postcode'] or ''}")
             with actions:
                 if st.button("Edit", key=f"edit_point_{point['collection_point_id']}", use_container_width=True):
-                    point_form(point)
+                    st.session_state.point_form_open = point
                 target = "Unavailable" if point["status"] == "Available" else "Available"
                 if st.button("Deactivate" if target == "Unavailable" else "Activate",
                              key=f"toggle_point_{point['collection_point_id']}", use_container_width=True):
                     with st.spinner("Updating collection point..."):
                         ok, message = set_point_status(point["collection_point_id"], target)
-                    st.session_state.collection_point_feedback = ("success" if ok else "error", message)
+                    st.session_state.collection_point_feedback = [("success" if ok else "error", message)]
                     if ok:
                         _refresh()
                     st.rerun()
@@ -144,3 +209,6 @@ else:
         if st.button("Next", disabled=page*20>=total):
             st.session_state.point_page = page+1
             st.rerun()
+
+if "point_form_open" in st.session_state:
+    point_form(st.session_state.point_form_open)

@@ -4,15 +4,20 @@ from math import isfinite
 
 from constants import MALAYSIA_STATES
 from database.db import db_session
+from services.collection_point_address import validate_collection_address
 
 
 def validate_point(values):
-    errors = {}
-    for key, label, limit in (("point_name", "Name", 120), ("address", "Full address", 250),
-                              ("city", "City", 80)):
-        text = str(values.get(key) or "").strip()
-        if not text or len(text) > limit:
-            errors[key] = f"{label} is required and must be at most {limit} characters."
+    errors = validate_collection_address(values)
+    name = " ".join(str(values.get("point_name") or "").split())
+    if not 3 <= len(name) <= 120:
+        errors["point_name"] = "Name must contain 3–120 characters."
+    address = str(values.get("address") or "").strip()
+    if not 5 <= len(address) <= 255:
+        errors["address"] = "Full address must contain 5–255 characters."
+    city = " ".join(str(values.get("city") or "").split())
+    if not city or len(city) > 80 or not re.fullmatch(r"[A-Za-zÀ-ÿ]+(?:[ .'-][A-Za-zÀ-ÿ]+)*", city):
+        errors["city"] = "Use a city name with letters, spaces, periods, apostrophes or hyphens."
     if values.get("state") not in MALAYSIA_STATES:
         errors["state"] = "Choose a West Malaysia state or federal territory."
     if not re.fullmatch(r"\d{5}", str(values.get("postcode") or "").strip()):
@@ -61,15 +66,17 @@ def save_point(values, point_id=None):
     errors = validate_point(values)
     if errors:
         return False, errors
-    name, address, city, state, postcode = (str(values[key]).strip() for key in
-        ("point_name", "address", "city", "state", "postcode"))
+    name = " ".join(str(values["point_name"]).split())
+    city = " ".join(str(values["city"]).split())
+    address, state, postcode = (str(values[key]).strip() for key in ("address", "state", "postcode"))
     lat = values.get("latitude")
     lon = values.get("longitude")
     lat, lon = (float(lat), float(lon)) if lat not in (None, "") else (None, None)
     try:
         with db_session() as conn:
             duplicate = conn.execute("""SELECT collection_point_id FROM collection_points
-                WHERE LOWER(point_name)=LOWER(?) AND (? IS NULL OR collection_point_id<>?)""",
+                WHERE LOWER(REGEXP_REPLACE(TRIM(point_name), '\\s+', ' ', 'g'))=LOWER(?)
+                  AND (? IS NULL OR collection_point_id<>?)""",
                 (name, point_id, point_id)).fetchone()
             if duplicate:
                 return False, {"point_name": "A collection point with this name already exists."}
