@@ -61,26 +61,23 @@ def test_optional_numeric_table_cells_use_dash_and_preserve_zero(monkeypatch):
     assert pd.isna(source["Optional kg"].iloc[1])
 
 
-def test_logout_rules_are_shared_and_theme_aware_in_all_appearances():
-    selectors = (
-        '#stSidebar .st-key-customer_logout button',
-        '#stSidebar .st-key-staff_logout button',
-    )
+def test_logout_buttons_reuse_shared_primary_theme_in_all_appearances():
     for mode in ("Light", "Dark", "System"):
         css = _theme_css(mode)
-        for selector in selectors:
-            assert selector in css
+        assert ".stButton>button:not([kind=\"tertiary\"]),.stFormSubmitButton>button" in css
+        assert "--aq-primary-start" in css
         assert "--aq-on-primary" in css
+        assert "aq-logout" not in css
+        assert "st-key-customer_logout" not in css
+        assert "st-key-staff_logout" not in css
 
     dark_css = _theme_css("Dark")
-    assert "--aq-logout-bg:#123342" in dark_css
-    assert "--aq-logout-text:#ffffff" in dark_css
-    assert "--aq-logout-hover-text:#ffffff" in dark_css
-    assert "#stSidebar .st-key-customer_logout button" in dark_css
+    assert "--aq-primary-start:#35d2ca" in dark_css
+    assert "--aq-on-primary:#042433" in dark_css
     light_css = _theme_css("Light")
-    assert "--aq-logout-bg:#ffffff" in light_css
-    assert "--aq-logout-text:#0b3d5c" in light_css
+    assert "--aq-primary-start:#087ead" in light_css
+    assert "--aq-on-primary:#ffffff" in light_css
     system_css = _theme_css("System")
     assert "prefers-color-scheme: dark" in system_css
-    assert "--aq-logout-text:#0b3d5c" in system_css
-    assert "--aq-logout-text:#ffffff" in system_css
+    assert "--aq-primary-start:#087ead" in system_css
+    assert "--aq-primary-start:#35d2ca" in system_css

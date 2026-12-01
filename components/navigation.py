@@ -146,7 +146,7 @@ def customer_sidebar():
         st.page_link("pages/track_order.py", label="Track Order", icon=":material/location_on:")
         st.page_link("pages/profile.py", label="My Profile", icon=":material/person:")
         st.divider()
-        if st.button("Logout", use_container_width=True, key="customer_logout"):
+        if st.button("Logout", type="primary", use_container_width=True, key="customer_logout"):
             _clear_session()
             st.switch_page("homepage.py")
 
@@ -189,6 +189,6 @@ def staff_sidebar(keep_loading_preview=False):
         st.page_link("pages/manage_users.py", label="User Accounts", icon=":material/group:")
         st.page_link("pages/profile.py", label="My Profile", icon=":material/person:")
         st.divider()
-        if st.button("Logout", use_container_width=True, key="staff_logout"):
+        if st.button("Logout", type="primary", use_container_width=True, key="staff_logout"):
             _clear_session()
             st.switch_page("homepage.py")
