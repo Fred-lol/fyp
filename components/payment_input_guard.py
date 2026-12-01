@@ -11,10 +11,10 @@ def numeric_payment_input_guard() -> str:
     return r"""<script>
 (() => {
   const rules = {
-    'Cardholder name (test)': { name: true, max: 80 },
-    'Test card number': { max: 16, grouping: 4 },
+    'Cardholder name': { name: true, max: 80 },
+    'Card number': { max: 16, grouping: 4 },
     'Expiry (MM/YY)': { max: 4, slash: 2 },
-    'Test CVV': { max: 3 },
+    'CVV': { max: 3 },
     'DuitNow mobile number': { max: 11, phone: true },
     'Mobile number': { max: 11, phone: true },
   };

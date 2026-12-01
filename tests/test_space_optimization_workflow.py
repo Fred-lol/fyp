@@ -27,7 +27,11 @@ def test_active_step_order_and_selected_load_before_lorry(monkeypatch):
     monkeypatch.setattr(navigation, "staff_sidebar", lambda **_kwargs: None)
     monkeypatch.setattr(navigation, "require_staff", lambda: None)
     monkeypatch.setattr(points_service, "list_lorry_delivery_collection_points", lambda _status: [point])
-    monkeypatch.setattr(order_service, "eligible_orders_for_optimization", lambda _point_id=None: [order])
+    eligibility_calls = []
+    def eligible(_point_id=None):
+        eligibility_calls.append(_point_id)
+        return [order]
+    monkeypatch.setattr(order_service, "eligible_orders_for_optimization", eligible)
     monkeypatch.setattr(lorry_service, "list_lorries", lambda _status: [lorry])
     monkeypatch.setattr(lorry_service, "is_valid_lorry_configuration", lambda _lorry: True)
     monkeypatch.setattr(optimization_service, "get_requirements_for_orders", lambda _orders: [requirement])
@@ -41,3 +45,4 @@ def test_active_step_order_and_selected_load_before_lorry(monkeypatch):
     assert text.index("Step 2 — Select Eligible Orders") < text.index("Step 3 — Select Lorry")
     assert text.index("Step 3 — Select Lorry") < text.index("Step 4 — Generate Optimized Loading Plan")
     assert any(element.label == "Selected Order Weight" and element.value == "40.0 kg" for element in app.metric)
+    assert eligibility_calls == [None]

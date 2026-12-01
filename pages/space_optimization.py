@@ -75,7 +75,9 @@ point = point_map[point_label]
 
 st.divider()
 st.markdown("## Step 2 — Select Eligible Orders")
-orders = eligible_orders_for_optimization(point["collection_point_id"])
+orders = [order for order in eligible_orders
+          if order.get("collection_point_id") is not None
+          and int(order["collection_point_id"]) == int(point["collection_point_id"])]
 if not orders:
     st.info("No eligible orders are assigned to this collection point.")
     st.stop()

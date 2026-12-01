@@ -150,9 +150,9 @@ def render_payment(cart, point_id, total, *, can_submit=True):
         details = {}
         if method == 'Credit / Debit Card':
             st.caption('Test cards only. Never enter a real card number or security code. No payment is processed.')
-            details['cardholder'] = st.text_input('Cardholder name (test)', placeholder='Test Customer', key='payment_cardholder', autocomplete='off', max_chars=80)
+            details['cardholder'] = st.text_input('Cardholder name', placeholder='Name on card', key='payment_cardholder', autocomplete='off', max_chars=80)
             field_error(errors, 'cardholder')
-            details['card_number'] = st.text_input('Test card number', placeholder='4242 4242 4242 4242', key='payment_card_number', autocomplete='off', max_chars=19)
+            details['card_number'] = st.text_input('Card number', placeholder='4242 4242 4242 4242', key='payment_card_number', autocomplete='off', max_chars=19)
             field_error(errors, 'card_number')
             st.caption('Use a 16-digit number. Do not enter a real card number.')
             exp_col, cvv_col = st.columns(2)
@@ -160,7 +160,7 @@ def render_payment(cart, point_id, total, *, can_submit=True):
                 details['expiry'] = st.text_input('Expiry (MM/YY)', placeholder='MM/YY', key='payment_expiry', autocomplete='off')
                 field_error(errors, 'expiry')
             with cvv_col:
-                details['cvv'] = st.text_input('Test CVV', placeholder='123', max_chars=3, type='password', key='payment_cvv', autocomplete='off')
+                details['cvv'] = st.text_input('CVV', placeholder='123', max_chars=3, type='password', key='payment_cvv', autocomplete='off')
                 field_error(errors, 'cvv')
         elif method == 'Online Banking (FPX)':
             details['bank'] = st.selectbox('Malaysian bank', MALAYSIAN_BANKS, index=None, placeholder='Search or select your bank', key='payment_bank')
