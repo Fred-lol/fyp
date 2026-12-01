@@ -92,10 +92,10 @@ def test_password_recovery_complete_flow_and_invalid_inputs(recovery_app):
 
 
 @pytest.mark.parametrize(
-    ("preference", "expected"),
-    [("Light", "#f4fafb"), ("Dark", "#071a27"), ("System", "prefers-color-scheme:dark")],
+    "preference",
+    ["Light", "Dark", "System"],
 )
-def test_recovery_styles_are_scoped_and_theme_aware(monkeypatch, preference, expected):
+def test_recovery_always_uses_light_without_changing_saved_preference(monkeypatch, preference):
     import bootstrap
 
     monkeypatch.setattr(bootstrap, "bootstrap_app", lambda: None)
@@ -106,5 +106,36 @@ def test_recovery_styles_are_scoped_and_theme_aware(monkeypatch, preference, exp
     assert not app.exception
     rendered = "\n".join(element.value for element in [*app.markdown, *app.html])
     assert "st-key-aq_recovery_page" in rendered
-    assert expected in rendered
+    assert "--aq-recovery-background:#f4fafb" in rendered
+    assert "color-scheme:light!important" in rendered
+    assert "#071a27" not in rendered
+    assert "prefers-color-scheme:dark" not in rendered
+    assert app.session_state["theme_preference"] == preference
     assert "Secure email verification" in rendered
+
+
+@pytest.mark.parametrize("preference", ["Dark", "System"])
+@pytest.mark.parametrize("verified", [False, True], ids=["otp-entry", "password-reset"])
+def test_otp_and_reset_steps_keep_the_light_recovery_palette(monkeypatch, preference, verified):
+    import bootstrap
+
+    monkeypatch.setattr(bootstrap, "bootstrap_app", lambda: None)
+    app = AppTest.from_file(Path("pages/forgot_password.py").resolve())
+    app.session_state["theme_preference"] = preference
+    app.session_state["recovery_step"] = 2
+    app.session_state["recovery_email"] = "customer@example.com"
+    app.session_state["recovery_verified"] = verified
+    if verified:
+        app.session_state["recovery_verification_token"] = "test-reset-token"
+    app.run()
+
+    assert not app.exception
+    rendered = "\n".join(element.value for element in [*app.markdown, *app.html])
+    assert "--aq-recovery-background:#f4fafb" in rendered
+    assert "color-scheme:light!important" in rendered
+    assert "#071a27" not in rendered
+    if verified:
+        assert any(element.label == "Reset password" for element in app.button)
+    else:
+        assert "Enter the six-digit passcode" in " ".join(element.value for element in app.caption)
+    assert app.session_state["theme_preference"] == preference

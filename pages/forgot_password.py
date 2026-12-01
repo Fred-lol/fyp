@@ -9,7 +9,7 @@ if str(PROJECT_DIR) not in sys.path:
     sys.path.insert(0, str(PROJECT_DIR))
 
 from bootstrap import bootstrap_app
-from components.alert_theme import apply_alert_theme
+from components.alert_theme import UI_FOUNDATION_CSS, notification_css
 from components.password_feedback import render_password_feedback
 from services.auth_service import validate_password_strength
 from services.password_reset_service import (
@@ -21,7 +21,12 @@ from services.password_reset_service import (
 
 bootstrap_app()
 st.set_page_config(page_title="Reset Password | AquaLoad", page_icon="🔐", layout="wide", initial_sidebar_state="collapsed")
-apply_alert_theme()
+# Recovery is an unauthenticated public flow: use its light palette without
+# changing the saved appearance preference used after the next login.
+st.markdown(
+    f"<style>{UI_FOUNDATION_CSS}{notification_css('Light')}</style>",
+    unsafe_allow_html=True,
+)
 
 if "recovery_step" not in st.session_state:
     st.session_state.recovery_step = 1
@@ -38,28 +43,17 @@ RECOVERY_LIGHT = {
     "teal": "#087f82", "accent": "#087ead", "button_text": "#ffffff",
     "shadow": "rgba(8,57,77,.09)",
 }
-RECOVERY_DARK = {
-    "background": "#071a27", "surface": "#0e2938", "surface_soft": "#123342",
-    "text": "#f3f9fb", "muted": "#b5c9d4", "border": "#315363",
-    "teal": "#43d2ca", "accent": "#35c9c5", "button_text": "#042433",
-    "shadow": "rgba(0,0,0,.24)",
-}
-
-
-def _recovery_theme_css(preference: str) -> str:
-    """Return theme tokens and styles scoped to the password recovery page."""
+def _recovery_theme_css() -> str:
+    """Return a light-only palette scoped to the password recovery page."""
     def tokens(palette: dict[str, str]) -> str:
         return ";".join(f"--aq-recovery-{name}:{value}" for name, value in palette.items())
 
     page = ".stApp:has(.st-key-aq_recovery_page)"
     theme = f"{page}{{{tokens(RECOVERY_LIGHT)}}}"
-    if preference == "Dark":
-        theme = f"{page}{{{tokens(RECOVERY_DARK)}}}"
-    elif preference == "System":
-        theme += f"@media(prefers-color-scheme:dark){{{page}{{{tokens(RECOVERY_DARK)}}}}}"
 
     styles = r"""
-.stApp:has(.st-key-aq_recovery_page){min-height:100vh!important;background:radial-gradient(ellipse 34rem 17rem at -10rem -7rem,color-mix(in srgb,var(--aq-recovery-teal) 11%,transparent),transparent 72%),radial-gradient(ellipse 32rem 18rem at calc(100% + 11rem) calc(100% + 8rem),color-mix(in srgb,var(--aq-recovery-accent) 10%,transparent),transparent 72%),linear-gradient(145deg,var(--aq-recovery-background),var(--aq-recovery-surface_soft))!important;color:var(--aq-recovery-text)!important}
+.stApp:has(.st-key-aq_recovery_page){color-scheme:light!important;min-height:100vh!important;background:radial-gradient(ellipse 34rem 17rem at -10rem -7rem,color-mix(in srgb,var(--aq-recovery-teal) 11%,transparent),transparent 72%),radial-gradient(ellipse 32rem 18rem at calc(100% + 11rem) calc(100% + 8rem),color-mix(in srgb,var(--aq-recovery-accent) 10%,transparent),transparent 72%),linear-gradient(145deg,var(--aq-recovery-background),var(--aq-recovery-surface_soft))!important;color:var(--aq-recovery-text)!important}
+.stApp:has(.st-key-aq_recovery_page) :is(input,button,[role="alert"],[data-testid="stAlertContainer"]){color-scheme:light!important}
 .stApp:has(.st-key-aq_recovery_page) header[data-testid="stHeader"],.stApp:has(.st-key-aq_recovery_page) [data-testid="stSidebar"]{display:none!important}
 .stApp:has(.st-key-aq_recovery_page) [data-testid="stMainBlockContainer"],.stApp:has(.st-key-aq_recovery_page) .block-container{max-width:1060px!important;padding:clamp(20px,3vw,34px) clamp(16px,3vw,34px) 40px!important}
 .st-key-aq_recovery_page{width:100%;max-width:100%}
@@ -86,6 +80,7 @@ def _recovery_theme_css(preference: str) -> str:
 .st-key-aq_recovery_page [data-testid="stTextInputRootElement"]{box-sizing:border-box!important;min-height:49px!important;border:1px solid var(--aq-recovery-border)!important;border-radius:10px!important;background:var(--aq-recovery-surface)!important;box-shadow:none!important}
 .st-key-aq_recovery_page [data-testid="stTextInputField"]{min-height:47px!important;border:0!important;border-radius:10px!important;background:transparent!important;color:var(--aq-recovery-text)!important;-webkit-text-fill-color:var(--aq-recovery-text)!important;font-size:15px!important}
 .st-key-aq_recovery_page [data-testid="stTextInputField"]::placeholder{color:var(--aq-recovery-muted)!important;-webkit-text-fill-color:var(--aq-recovery-muted)!important;opacity:.92!important}
+.st-key-aq_recovery_page input:-webkit-autofill,.st-key-aq_recovery_page input:-webkit-autofill:hover,.st-key-aq_recovery_page input:-webkit-autofill:focus{-webkit-text-fill-color:var(--aq-recovery-text)!important;box-shadow:0 0 0 1000px var(--aq-recovery-surface) inset!important;caret-color:var(--aq-recovery-text)!important}
 .st-key-aq_recovery_page [data-testid="stTextInputRootElement"]:focus-within{border-color:var(--aq-recovery-teal)!important;outline:3px solid color-mix(in srgb,var(--aq-recovery-teal) 22%,transparent)!important;outline-offset:1px}
 .st-key-aq_recovery_page [data-testid="stTextInputIcon"],.st-key-aq_recovery_page [data-testid="stTextInputIcon"] *{color:var(--aq-recovery-muted)!important;opacity:1!important}
 .st-key-aq_recovery_page [data-testid="stForm"]{padding:0!important;border:0!important;background:transparent!important;box-shadow:none!important}
@@ -106,7 +101,7 @@ def _recovery_theme_css(preference: str) -> str:
     return f"<style>{theme}{styles}</style>"
 
 
-st.markdown(_recovery_theme_css(st.session_state.get("theme_preference", "System").title()), unsafe_allow_html=True)
+st.markdown(_recovery_theme_css(), unsafe_allow_html=True)
 
 import base64
 logo_data = base64.b64encode((PROJECT_DIR / "AquaLoad.png").read_bytes()).decode("ascii")
