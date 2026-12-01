@@ -98,6 +98,7 @@ def mark_lorry_arrived(lorry_id: int):
                 "UPDATE lorry_profiles SET status='Available',updated_at=CURRENT_TIMESTAMP WHERE lorry_id=?",
                 (lorry_id,),
             )
+        conn.execute("UPDATE tracking_simulations SET active=FALSE,stopped_at=CURRENT_TIMESTAMP WHERE lorry_id=?", (lorry_id,))
     return {
         "success": True,
         "lorry_id": lorry_id,
@@ -134,7 +135,7 @@ def order_tracking(order_id: int, customer_id: int = Query(..., ge=1)):
     with db_session() as conn:
         order = conn.execute(
             """
-            SELECT o.order_id,o.customer_id,o.status,o.collection_point_id,o.collection_point,
+            SELECT o.order_id,o.customer_id,o.status,o.collection_assignment,o.collection_point_id,o.collection_point,
                    cp.latitude destination_latitude,cp.longitude destination_longitude,
                    cp.city destination_city,cp.state destination_state,
                    p.plan_id,p.lorry_id,l.plate_number
@@ -153,7 +154,13 @@ def order_tracking(order_id: int, customer_id: int = Query(..., ge=1)):
             raise HTTPException(status_code=404, detail="Order not found for this Customer.")
 
         latest = None
-        if order["lorry_id"]:
+        active_simulation = None
+        if order["lorry_id"] and order["status"] == "Loaded" and order["collection_assignment"] != "Local Pickup":
+            active_simulation = conn.execute(
+                "SELECT active AND expires_at > CURRENT_TIMESTAMP AS active FROM tracking_simulations WHERE lorry_id=?",
+                (order["lorry_id"],)
+            ).fetchone()
+        if active_simulation and active_simulation["active"]:
             latest = conn.execute(
                 """
                 SELECT latitude,longitude,accuracy_m,recorded_at
@@ -167,7 +174,7 @@ def order_tracking(order_id: int, customer_id: int = Query(..., ge=1)):
 
     from services.tracking_assignment_service import get_lorry_assignment
     response = dict(order)
-    if response.get("lorry_id"):
+    if response.get("lorry_id") and active_simulation and active_simulation["active"]:
         assignment = get_lorry_assignment(response["lorry_id"])
         if not assignment["valid"] or order_id not in assignment.get("order_ids", []):
             response["lorry_id"] = None
@@ -178,6 +185,11 @@ def order_tracking(order_id: int, customer_id: int = Query(..., ge=1)):
             stop = assignment["stops"][0]
             response.update(collection_point=stop["point_name"], destination_latitude=stop["latitude"],
                             destination_longitude=stop["longitude"], destination_city=stop["city"], destination_state=stop["state"])
+    else:
+        response["lorry_id"] = None
+        response["plate_number"] = None
+        latest = None
+    response["simulation_active"] = bool(active_simulation and active_simulation["active"] and response.get("lorry_id"))
     response["location_available"] = latest is not None
     response["latest_location"] = dict(latest) if latest else None
     return response

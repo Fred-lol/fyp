@@ -19,10 +19,12 @@ def info_card(label, value, help_text=""):
     """Compact, equal-height information card with complete wrapping values."""
     safe_help = f'<div class="aq-info-help">{html.escape(str(help_text))}</div>' if help_text else ""
     value = display_optional(value)
+    value_class = " aq-info-value-dimensions" if any(word in str(label).lower() for word in ("size", "dimension")) else ""
+    safe_value = html.escape(str(value))
     st.html(f"""
     <div class="aq-info-card">
       <div class="aq-info-label">{html.escape(str(label))}</div>
-      <div class="aq-info-value">{html.escape(str(value))}</div>
+      <div class="aq-info-value{value_class}">{safe_value}</div>
       {safe_help}
     </div>
     """)

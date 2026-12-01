@@ -39,7 +39,7 @@ def _next_step(status):
         "Confirmed": "Staff are preparing your order for loading.",
         "Ready for Pickup": "Your order is ready for collection at LKIM Fisheries Complex Kuala Perlis. Please bring your order reference when collecting it.",
         "Ready for Loading": "Your seafood is ready and will be assigned to a lorry shortly.",
-        "Loaded": "Your seafood is on the lorry. Its current position is shown below.",
+        "Loaded": "Your seafood is on the lorry. Live location appears here when Staff starts tracking this delivery.",
         "Completed": "This order has been completed. Please collect it from the assigned collection point.",
         "Cancelled": "This order was cancelled. No further delivery action is required.",
     }
@@ -162,15 +162,15 @@ with right:
 if order.get("collection_assignment") == "Local Pickup":
     st.stop()
 
-st.divider()
-st.markdown("## Live Lorry Location")
+if order["status"] != "Loaded":
+    st.stop()
 ok, data = get_order_tracking(order["order_id"], st.session_state.user_id)
 if not ok:
-    st.warning(data)
     st.stop()
-if not data.get("lorry_id"):
-    st.info(data.get("assignment_message") or "A lorry has not been assigned yet. Live tracking becomes available when the order is loaded.")
+if not data.get("simulation_active") or not data.get("lorry_id"):
     st.stop()
+st.divider()
+st.markdown("## Live Lorry Location")
 
 a, b, c = st.columns(3)
 a.metric("Assigned Lorry", data.get("plate_number") or "Not assigned")

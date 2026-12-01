@@ -7,6 +7,74 @@ from services.lorry_service import get_lorry
 from optimization.optimizer import generate_plan
 from optimization.validation import validate_plan
 from optimization.constraints import loading_sequence_key
+from optimization.constraints import orientations
+from math import isfinite
+
+
+def preflight_lorry_boxes(lorry, boxes):
+    """Fast necessary physical checks before the bounded packing search.
+
+    Passing these checks does not prove that a non-overlapping arrangement
+    exists; the optimizer and independent validator make that decision.
+    """
+    try:
+        cargo = [float(lorry[key]) for key in ("internal_length", "internal_width", "internal_height")]
+        payload = float(lorry["max_weight"])
+    except (KeyError, TypeError, ValueError, OverflowError):
+        return "The selected lorry has invalid cargo dimensions or payload capacity."
+    if any(not isfinite(value) or value <= 0 for value in (*cargo, payload)):
+        return "The selected lorry has invalid cargo dimensions or payload capacity."
+    used_volume = used_weight = 0.0
+    for box in boxes:
+        try:
+            dimensions = [float(box[key]) for key in ("length", "width", "height")]
+            quantity = int(box.get("quantity", 1))
+            weight = float(box.get("loaded_weight_per_box", box.get("loaded_weight")))
+        except (KeyError, TypeError, ValueError, OverflowError):
+            return "A selected box has invalid dimensions, quantity or loaded weight."
+        if quantity <= 0 or any(not isfinite(value) or value <= 0 for value in dimensions) or not isfinite(weight) or weight < 0:
+            return "A selected box has invalid dimensions, quantity or loaded weight."
+        if not any(all(size <= limit + 1e-9 for size, limit in zip(option, cargo))
+                   for option in orientations(*dimensions)):
+            return f"{box['box_name']} cannot fit inside this lorry in any permitted orientation."
+        used_volume += quantity * dimensions[0] * dimensions[1] * dimensions[2]
+        used_weight += quantity * weight
+    if used_weight > payload + 1e-9:
+        return f"Loading capacity exceeded. Total load: {used_weight:,.1f} kg. Lorry capacity: {payload:,.1f} kg."
+    if used_volume > cargo[0] * cargo[1] * cargo[2] + 1e-9:
+        return "The required boxes exceed this lorry's internal cargo volume."
+    return None
+
+
+def assess_lorry_fit(lorry, requirements, *, time_limit_seconds=1.0):
+    """Return a verified fit, a necessary-condition failure, or an inconclusive search.
+
+    This short search helps Staff choose a lorry. A failed heuristic is never
+    described as proof that a physical arrangement is impossible.
+    """
+    issue = preflight_lorry_boxes(lorry, requirements)
+    if issue:
+        return "unsuitable", issue
+    if not requirements:
+        return "unsuitable", "Selected orders have no box requirements."
+    instances = []
+    sequence_by_order = {}
+    for row in requirements:
+        order_id = int(row["order_id"])
+        for _ in range(int(row["quantity"])):
+            sequence_by_order[order_id] = sequence_by_order.get(order_id, 0) + 1
+            instances.append({
+                "order_id": order_id,
+                "box_profile_id": int(row["box_profile_id"]),
+                "box_instance": sequence_by_order[order_id],
+                "box_name": row["box_name"],
+                "length": row["length"], "width": row["width"], "height": row["height"],
+                "loaded_weight": row["loaded_weight_per_box"],
+            })
+    result = generate_plan(lorry, instances, time_limit_seconds=time_limit_seconds, use_ml=False, refine=False)
+    if result["success"]:
+        return "suitable", "A complete arrangement passed independent physical validation."
+    return "unverified", "No complete arrangement was found in the quick check. Generate a full plan or choose a larger lorry."
 
 
 def build_box_instances(order_ids):
@@ -55,7 +123,7 @@ def get_requirements_for_orders(order_ids):
         return []
     placeholders = ",".join("?" for _ in order_ids)
     sql = f"""
-        SELECT r.order_id, u.full_name customer_name,
+        SELECT r.order_id, r.box_profile_id, u.full_name customer_name,
                b.box_name, b.capacity_litre, b.length, b.width, b.height,
                r.quantity, r.loaded_weight_per_box,
                (r.quantity * r.loaded_weight_per_box) AS total_weight
@@ -97,6 +165,8 @@ def preview_optimization(lorry_id, order_ids):
     boxes = build_box_instances(order_ids)
     if not boxes:
         return {"success": False, "message": "Selected orders do not have active box requirements."}
+    if preflight_error := preflight_lorry_boxes(lorry, boxes):
+        return {"success": False, "message": preflight_error}
     total_weight = sum(float(box["loaded_weight"] or 0) for box in boxes)
     max_weight = float(lorry["max_weight"] or 0)
     if total_weight > max_weight + 1e-9:

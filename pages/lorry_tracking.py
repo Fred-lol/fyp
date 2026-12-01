@@ -21,6 +21,7 @@ from components.theme import apply_theme, page_header
 from components.display import friendly_datetime
 from services.tracking_assignment_service import get_lorry_assignment
 from services.lorry_service import list_lorries
+from database.db import db_session
 
 
 LKIM_KUALA_PERLIS = {
@@ -34,8 +35,8 @@ SIMULATION_DEPARTURE_DELAY_MS = 5_000
 SIMULATION_SPEEDS = {
     "Real-time (1×)": 1,
     "Presentation (10×)": 10,
-    "Fast demo (100×)": 100,
-    "Ultra-fast demo (500×)": 500,
+    "Fast simulation (100×)": 100,
+    "Presentation simulation (500×)": 500,
 }
 
 
@@ -121,6 +122,16 @@ def _start_simulation(lorry_id, destination, playback_multiplier, assignment, as
     ok, error = _save_location(lorry_id, LKIM_KUALA_PERLIS["latitude"], LKIM_KUALA_PERLIS["longitude"])
     if not ok:
         st.session_state.tracking_message = ("error", error)
+        return
+    try:
+        with db_session() as conn:
+            conn.execute("""INSERT INTO tracking_simulations(lorry_id,active,started_at,expires_at,stopped_at)
+                VALUES(?,TRUE,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP + (? * INTERVAL '1 second'),NULL)
+                ON CONFLICT(lorry_id) DO UPDATE SET active=TRUE,started_at=CURRENT_TIMESTAMP,
+                expires_at=EXCLUDED.expires_at,stopped_at=NULL""",
+                (int(lorry_id), playback_seconds + SIMULATION_DEPARTURE_DELAY_MS / 1000 + 30))
+    except Exception:
+        st.session_state.tracking_message = ("error", "Tracking could not be started. Try again shortly.")
         return
     st.session_state[_simulation_key(lorry_id)] = {
         "assignment_key": assignment_key,
@@ -289,7 +300,7 @@ with st.form("simulation_controls", border=False, enter_to_submit=False):
     sim_a.metric("Departure", "LKIM Kuala Perlis")
     sim_b.metric("Road Distance", f"{preview_route['distance_km']:,.0f} km")
     sim_c.metric("Lorry Travel Time", f"{int(lorry_minutes) // 60}h {int(lorry_minutes) % 60}m")
-    start_col, restart_col = st.columns(2)
+    start_col, restart_col, stop_col = st.columns(3)
     with start_col:
         start_clicked = st.form_submit_button(
             "Start simulation", icon=":material/play_arrow:", type="primary", use_container_width=True
@@ -298,6 +309,11 @@ with st.form("simulation_controls", border=False, enter_to_submit=False):
         restart_clicked = st.form_submit_button(
             "Restart simulation", icon=":material/restart_alt:", type="primary", use_container_width=True
         )
+    with stop_col:
+        stop_clicked = st.form_submit_button(
+            "Stop simulation", icon=":material/stop:", use_container_width=True,
+            disabled=not bool(st.session_state.get(_simulation_key(selected_lorry_id))),
+        )
 
 if start_clicked:
     _start_simulation(selected_lorry_id, destination, selected_speed, assignment, assignment_key)
@@ -305,8 +321,23 @@ if start_clicked:
 if restart_clicked:
     _start_simulation(selected_lorry_id, destination, selected_speed, assignment, assignment_key, restart=True)
     st.rerun()
+if stop_clicked:
+    try:
+        with db_session() as conn:
+            conn.execute("UPDATE tracking_simulations SET active=FALSE,stopped_at=CURRENT_TIMESTAMP WHERE lorry_id=?", (selected_lorry_id,))
+        st.session_state.pop(_simulation_key(selected_lorry_id), None)
+        st.session_state.tracking_message = ("success", "Live tracking stopped for this lorry.")
+    except Exception:
+        st.session_state.tracking_message = ("error", "Tracking could not be stopped. Try again shortly.")
+    st.rerun()
 if message := st.session_state.pop("tracking_message", None):
     getattr(st, message[0])(message[1])
+
+simulation = st.session_state.get(_simulation_key(selected_lorry_id))
+if simulation is None:
+    # Old saved positions are historical data, not an active delivery. Avoid
+    # an unnecessary API request and keep the live section completely hidden.
+    st.stop()
 
 location, error = _latest_location(selected_lorry_id)
 if error:
@@ -316,7 +347,6 @@ if not location.get("available"):
     st.warning(f"No location has been recorded for {selected_lorry['plate_number']} yet. Start the simulation to place it at LKIM Kuala Perlis.")
     st.stop()
 
-simulation = st.session_state.get(_simulation_key(selected_lorry_id))
 # A simulation can be reset outside this page (for example, before a demo).
 # When its lorry is recorded back at the LKIM departure point, discard any
 # completed browser timer so the map, marker and progress all return to 0%.

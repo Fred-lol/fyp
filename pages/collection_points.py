@@ -138,7 +138,7 @@ def _dismiss_point_form():
 def _point_state_changed(form_id):
     st.session_state[f"point_city_{form_id}"] = ""
     st.session_state[f"point_postcode_{form_id}"] = ""
-    st.session_state.pop("point_form_errors", None)
+    _revalidate_point_fields(form_id, "state", "city", "postcode")
 
 
 def _point_city_changed(form_id):
@@ -146,7 +146,24 @@ def _point_city_changed(form_id):
     city = st.session_state.get(f"point_city_{form_id}", "")
     postcodes = postcodes_for_city(state, city)
     st.session_state[f"point_postcode_{form_id}"] = postcodes[0] if len(postcodes) == 1 else ""
-    st.session_state.pop("point_form_errors", None)
+    _revalidate_point_fields(form_id, "city", "postcode")
+
+
+def _revalidate_point_fields(form_id, *fields):
+    """Drop only corrected submitted errors; keep errors for invalid fields."""
+    saved = st.session_state.get("point_form_errors")
+    if not saved:
+        return
+    values = {field: st.session_state.get(f"point_{'name' if field == 'point_name' else field}_{form_id}", "")
+              for field in ("point_name", "address", "state", "city", "postcode")}
+    current = validate_collection_address(values)
+    for field in fields:
+        if field in saved:
+            if field in current:
+                saved[field] = current[field]
+            else:
+                saved.pop(field, None)
+    st.session_state.point_form_errors = saved
 
 
 def _field_error(errors, field):
@@ -183,9 +200,11 @@ def point_form(point=None):
         st.session_state.point_form_initialized = form_id
         st.session_state.pop("point_form_errors", None)
     errors = st.session_state.get("point_form_errors", {})
-    name = st.text_input("Collection Point Name", max_chars=120, key=f"point_name_{form_id}")
+    name = st.text_input("Collection Point Name", max_chars=120, key=f"point_name_{form_id}",
+                         on_change=_revalidate_point_fields, args=(form_id, "point_name"))
     _field_error(errors, "point_name")
-    address = st.text_input("Full Address", max_chars=255, key=f"point_address_{form_id}")
+    address = st.text_input("Full Address", max_chars=255, key=f"point_address_{form_id}",
+                            on_change=_revalidate_point_fields, args=(form_id, "address"))
     _field_error(errors, "address")
     state_value = st.selectbox(
         "State", [""] + MALAYSIA_STATES, key=f"point_state_{form_id}",
@@ -208,6 +227,7 @@ def point_form(point=None):
     postcode_value = st.selectbox(
         "Postcode", [""] + postcode_options, key=postcode_key, disabled=not postcode_options,
         format_func=lambda value: value or "Select postcode",
+        on_change=_revalidate_point_fields, args=(form_id, "postcode"),
     )
     _field_error(errors, "postcode")
     _field_error(errors, "general")

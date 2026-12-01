@@ -143,13 +143,32 @@ def _capacity_changed():
     for key in list(st.session_state):
         if key.startswith("new_box_name_preview_"):
             st.session_state.pop(key, None)
-    errors = st.session_state.get("box_template_errors", {})
-    for field in ("capacity", "name"):
-        errors.pop(field, None)
-    st.session_state.box_template_errors = errors
+    _revalidate_template_fields("capacity", "name")
     feedback = st.session_state.get("box_inventory_manage_message")
     if feedback and feedback[0] == "error":
         st.session_state.pop("box_inventory_manage_message", None)
+
+
+def _revalidate_template_fields(*fields):
+    """Refresh submitted field errors without raising errors on a fresh form."""
+    saved = st.session_state.get("box_template_errors")
+    if not saved:
+        return
+    _, current = validate_box_template_values(
+        st.session_state.get("new_box_capacity"),
+        st.session_state.get("new_box_length", 0.0),
+        st.session_state.get("new_box_width", 0.0),
+        st.session_state.get("new_box_height", 0.0),
+        st.session_state.get("new_box_max_weight", 0.0),
+        st.session_state.get("new_box_opening_quantity", 0),
+    )
+    for field in fields:
+        if field in saved:
+            if field in current:
+                saved[field] = current[field]
+            else:
+                saved.pop(field, None)
+    st.session_state.box_template_errors = saved
 
 
 def _template_field_feedback(field, helper):
@@ -187,20 +206,25 @@ def _render_template_creator():
             disabled=True, key=f"new_box_name_preview_{capacity_value}",
         )
         _template_field_feedback("name", "Generated automatically after a valid capacity is entered.")
-        st.number_input("Opening quantity", min_value=0, value=0, step=1, key="new_box_opening_quantity")
+        st.number_input("Opening quantity", min_value=0, value=0, step=1, key="new_box_opening_quantity",
+                        on_change=_revalidate_template_fields, args=("opening_quantity",))
         _template_field_feedback("opening_quantity", "Use a non-negative whole number; enter 0 if none are available yet.")
     with right:
         size_columns = st.columns(3)
         with size_columns[0]:
-            st.number_input("Length (cm)", min_value=0.0, value=0.0, step=0.1, key="new_box_length")
+            st.number_input("Length (cm)", min_value=0.0, value=0.0, step=0.1, key="new_box_length",
+                            on_change=_revalidate_template_fields, args=("length",))
             _template_field_feedback("length", "Required. Enter 30–130 cm.")
         with size_columns[1]:
-            st.number_input("Width (cm)", min_value=0.0, value=0.0, step=0.1, key="new_box_width")
+            st.number_input("Width (cm)", min_value=0.0, value=0.0, step=0.1, key="new_box_width",
+                            on_change=_revalidate_template_fields, args=("width",))
             _template_field_feedback("width", "Required. Enter 20–90 cm.")
         with size_columns[2]:
-            st.number_input("Height (cm)", min_value=0.0, value=0.0, step=0.1, key="new_box_height")
+            st.number_input("Height (cm)", min_value=0.0, value=0.0, step=0.1, key="new_box_height",
+                            on_change=_revalidate_template_fields, args=("height",))
             _template_field_feedback("height", "Required. Enter 20–80 cm.")
-        st.number_input("Maximum seafood weight (kg)", min_value=0.0, value=0.0, step=0.1, key="new_box_max_weight")
+        st.number_input("Maximum seafood weight (kg)", min_value=0.0, value=0.0, step=0.1, key="new_box_max_weight",
+                        on_change=_revalidate_template_fields, args=("max_weight",))
         _template_field_feedback("max_weight", "Enter the verified load rating. Use 0 if it is unspecified.")
     st.button(
         "Create box template", type="primary", use_container_width=True,

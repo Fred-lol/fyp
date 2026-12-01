@@ -99,7 +99,7 @@ def _save_new_lorry():
     st.session_state.lorry_add_errors = errors
     st.session_state.lorry_profiles_active_tab = "Add Lorry"
     if errors:
-        return
+        return False
     ok, message = save_lorry(normalised_plate, length, width, height, max_weight, status)
     if ok:
         st.session_state.lorry_add_errors = {}
@@ -108,6 +108,25 @@ def _save_new_lorry():
         st.session_state.lorry_clear_add_form = True
     else:
         st.session_state.lorry_add_errors = {"plate": message}
+    return ok
+
+
+def _revalidate_lorry_field(field):
+    saved = st.session_state.get("lorry_add_errors")
+    if not saved or field not in saved:
+        return
+    _, current = _validate_lorry(
+        st.session_state.get("new_lorry_plate", ""),
+        st.session_state.get("new_lorry_length", 0.0),
+        st.session_state.get("new_lorry_width", 0.0),
+        st.session_state.get("new_lorry_height", 0.0),
+        st.session_state.get("new_lorry_max_weight", 0.0),
+    )
+    if field in current:
+        saved[field] = current[field]
+    else:
+        saved.pop(field, None)
+    st.session_state.lorry_add_errors = saved
 
 
 def _open_edit(lorry_id):
@@ -262,13 +281,15 @@ with manage_tab:
         if (deleting_id := st.session_state.get("lorry_deleting_id")) in by_id:
             _show_delete_dialog(by_id[deleting_id])
 
-with add_tab:
+@st.fragment
+def _render_add_lorry():
     st.subheader("Add Lorry", anchor=False)
     _show_feedback("lorry_add_message")
     errors = st.session_state.get("lorry_add_errors", {})
     st.caption("Enter the usable internal dimensions. You can update this profile later from Manage Lorry Profiles.")
-    with st.form("add_lorry_form", border=True, clear_on_submit=False, enter_to_submit=False):
-        st.text_input("Plate number", placeholder="Example: VAB 1234", max_chars=15, key="new_lorry_plate")
+    with st.container(border=True):
+        st.text_input("Plate number", placeholder="Example: VAB 1234", max_chars=15,
+                      key="new_lorry_plate", on_change=_revalidate_lorry_field, args=("plate",))
         _field_feedback(errors, "plate", "Standard: VAB 1234. Official special: MALAYSIA 1 or M_M 1. Diplomatic: 14-07-UN.")
         dimensions = st.columns(3)
         for column, field, label, default in (
@@ -278,11 +299,20 @@ with add_tab:
         ):
             with column:
                 minimum, maximum = MALAYSIA_LORRY_LIMITS[field]
-                st.number_input(label, min_value=0.0, max_value=maximum, value=default, step=1.0, key=f"new_lorry_{field}")
+                st.number_input(label, min_value=0.0, max_value=maximum, value=default, step=1.0,
+                                key=f"new_lorry_{field}", on_change=_revalidate_lorry_field, args=(field,))
                 _field_feedback(errors, field, f"{minimum:g} to {maximum:g} cm.")
         minimum_weight, maximum_weight = MALAYSIA_LORRY_LIMITS["weight"]
-        st.number_input("Maximum load weight (kg)", min_value=0.0, max_value=maximum_weight, value=0.0, step=1.0, key="new_lorry_max_weight")
+        st.number_input("Maximum load weight (kg)", min_value=0.0, max_value=maximum_weight,
+                        value=0.0, step=1.0, key="new_lorry_max_weight",
+                        on_change=_revalidate_lorry_field, args=("weight",))
         _field_feedback(errors, "weight", f"{minimum_weight:g} to {maximum_weight:,.0f} kg.")
         st.selectbox("Lorry status", MANUAL_LORRY_STATUSES, key="new_lorry_status")
         st.caption("Choose Unavailable if the lorry should not be used in loading optimisation yet. In Transit is assigned automatically after boxes are loaded.")
-        st.form_submit_button("Add lorry", type="primary", use_container_width=True, on_click=_save_new_lorry)
+        if st.button("Add lorry", type="primary", use_container_width=True):
+            _save_new_lorry()
+            st.rerun()
+
+
+with add_tab:
+    _render_add_lorry()

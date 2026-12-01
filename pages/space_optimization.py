@@ -21,6 +21,8 @@ from services.optimization_service import (
     preview_optimization,
     save_optimization,
     get_requirements_for_orders,
+    preflight_lorry_boxes,
+    assess_lorry_fit,
 )
 
 
@@ -72,58 +74,10 @@ point_label = st.selectbox("Collection Point", point_labels, key=selection_key)
 point = point_map[point_label]
 
 st.divider()
-st.markdown("## Step 2 — Select Lorry")
-lorries = sorted(
-    (lorry for lorry in list_lorries("Available") if is_valid_lorry_configuration(lorry)),
-    key=lambda item: (float(item["max_weight"]), item["plate_number"]),
-)
-if not lorries:
-    st.error("No available lorry profile has valid Malaysian cargo dimensions for optimization.")
-    st.stop()
-lorry_map = {
-    f"{l['plate_number']} · {l['internal_length']:g}×{l['internal_width']:g}×{l['internal_height']:g} cm · {l['max_weight']:g} kg": l
-    for l in lorries
-}
-# On the first visit all eligible orders are selected by default. Preselect the
-# smallest available lorry that can carry their combined box weight; Staff can
-# still deliberately choose another lorry and will receive the capacity check.
-initial_orders = eligible_orders_for_optimization(point["collection_point_id"])
-initial_weight = sum(float(order["estimated_weight"] or 0) for order in initial_orders)
-initial_recommended = next(
-    (item for item in lorries if float(item["max_weight"]) + 1e-9 >= initial_weight),
-    None,
-)
-initial_recommended_label = next(
-    (label for label, item in lorry_map.items() if initial_recommended and item["lorry_id"] == initial_recommended["lorry_id"]),
-    None,
-)
-# Existing sessions may still hold a label for a legacy lorry that no longer
-# meets the validated limits. Give a new/stale selection the recommendation.
-if st.session_state.get("optimization_lorry_select") not in lorry_map:
-    st.session_state["optimization_lorry_select"] = initial_recommended_label or next(iter(lorry_map))
-lorry_label = st.selectbox("Available Lorry", list(lorry_map), key="optimization_lorry_select")
-lorry = lorry_map[lorry_label]
-a, b, c, d = st.columns(4)
-with a: info_card("Plate Number", lorry["plate_number"])
-with b: info_card("Internal Size", f"{lorry['internal_length']:g} × {lorry['internal_width']:g} × {lorry['internal_height']:g} cm")
-with c: info_card("Maximum Weight", f"{lorry['max_weight']:,.0f} kg")
-with d: info_card("Status", lorry["status"])
-
-st.divider()
-st.markdown("## Step 3 — Select Eligible Orders")
+st.markdown("## Step 2 — Select Eligible Orders")
 orders = eligible_orders_for_optimization(point["collection_point_id"])
 if not orders:
-    if eligible_orders_for_optimization():
-        st.info(
-            "No eligible orders are assigned to this collection point. "
-            "Select the collection point assigned to a Ready for Loading order to create its loading plan."
-        )
-    else:
-        st.info(
-            "No orders are ready for a loading plan yet. "
-            "First confirm a paid Pending order in Customer Orders, then save its box requirement. "
-            "The order will appear here when it is Ready for Loading."
-        )
+    st.info("No eligible orders are assigned to this collection point.")
     st.stop()
 
 order_rows = [{
@@ -138,7 +92,7 @@ selected_rows = render_data_editor(
     pd.DataFrame(order_rows),
     use_container_width=True,
     hide_index=True,
-    key="optimization_order_selection",
+    key="optimization_order_selection_" + str(point["collection_point_id"]) + "_" + "_".join(str(o["order_id"]) for o in orders),
     column_config={
         "Select": st.column_config.CheckboxColumn("Select", help="Include this order in the loading plan."),
     },
@@ -152,18 +106,70 @@ selected_orders = [
 
 # Weight is checked before the optimizer is run. This gives Staff an immediate
 # explanation and a practical alternative instead of producing a failed plan.
-selected_weight = sum(
-    float(order["estimated_weight"] or 0)
-    for order in orders
-    if order["order_id"] in selected_orders
-)
-suitable_lorries = sorted(
-    (item for item in lorries if float(item["max_weight"]) + 1e-9 >= selected_weight),
+requirements = get_requirements_for_orders(selected_orders)
+selected_weight = sum(float(row["loaded_weight_per_box"] or 0) * int(row["quantity"]) for row in requirements)
+selected_box_count = sum(int(row["quantity"]) for row in requirements)
+weight_card, boxes_card = st.columns(2)
+weight_card.metric("Selected Order Weight", f"{selected_weight:,.1f} kg")
+boxes_card.metric("Required Boxes", selected_box_count)
+
+st.divider()
+st.markdown("## Step 3 — Select Lorry")
+lorries = sorted(
+    (item for item in list_lorries("Available") if is_valid_lorry_configuration(item)),
     key=lambda item: (float(item["max_weight"]), item["plate_number"]),
 )
-recommended_lorry = suitable_lorries[0] if suitable_lorries and selected_orders else None
+if not lorries:
+    st.error("No available lorry has valid cargo dimensions for optimization.")
+    st.stop()
+lorry_map = {
+    f"{item['plate_number']} · {item['internal_length']:g}×{item['internal_width']:g}×{item['internal_height']:g} cm · {item['max_weight']:g} kg": item
+    for item in lorries
+}
+
+# Reuse a verified geometry result during ordinary widget reruns. The key
+# includes current box and lorry measurements, so changed requirements cannot
+# inherit a stale suitability verdict.
+fit_cache = st.session_state.setdefault("optimization_fit_cache", {})
+requirements_key = tuple(sorted(
+    (int(row["order_id"]), int(row["box_profile_id"]), int(row["quantity"]),
+     float(row["length"]), float(row["width"]), float(row["height"]),
+     float(row["loaded_weight_per_box"])) for row in requirements
+))
+
+
+def fit_for(item):
+    key = (int(item["lorry_id"]), float(item["internal_length"]),
+           float(item["internal_width"]), float(item["internal_height"]),
+           float(item["max_weight"]), requirements_key)
+    if key not in fit_cache:
+        if len(fit_cache) >= 24:
+            fit_cache.clear()
+        fit_cache[key] = assess_lorry_fit(item, requirements)
+    return fit_cache[key]
+
+
+preflight_candidates = [item for item in lorries if requirements and preflight_lorry_boxes(item, requirements) is None]
+recommended_lorry = next((item for item in preflight_candidates if fit_for(item)[0] == "suitable"), None)
+initial_recommended = next(
+    (item for item in lorries if recommended_lorry and item["lorry_id"] == recommended_lorry["lorry_id"]), None,
+)
+initial_label = next(
+    (label for label, item in lorry_map.items() if initial_recommended and item["lorry_id"] == initial_recommended["lorry_id"]), None,
+)
+if st.session_state.get("optimization_lorry_select") not in lorry_map:
+    st.session_state["optimization_lorry_select"] = initial_label or next(iter(lorry_map))
+lorry_label = st.selectbox("Available Lorry", list(lorry_map), key="optimization_lorry_select")
+lorry = lorry_map[lorry_label]
+a, b, c, d = st.columns(4)
+with a: info_card("Plate Number", lorry["plate_number"])
+with b: info_card("Internal Size", f"{lorry['internal_length']:g} × {lorry['internal_width']:g} × {lorry['internal_height']:g} cm")
+with c: info_card("Maximum Weight", f"{lorry['max_weight']:,.0f} kg")
+with d: info_card("Status", lorry["status"])
 lorry_capacity = float(lorry["max_weight"])
-lorry_overloaded = bool(selected_orders and selected_weight > lorry_capacity + 1e-9)
+lorry_issue = preflight_lorry_boxes(lorry, requirements) if requirements else "Selected orders have no valid box requirements."
+fit_status, fit_message = fit_for(lorry) if not lorry_issue else ("unsuitable", lorry_issue)
+lorry_overloaded = bool(selected_orders and lorry_issue)
 
 capacity_a, capacity_b, capacity_c, capacity_d = st.columns(4)
 capacity_a.metric("Selected Order Weight", f"{selected_weight:,.0f} kg")
@@ -175,24 +181,18 @@ if selected_orders and recommended_lorry:
     st.success(
         f"Recommended lorry: {recommended_lorry['plate_number']} "
         f"({float(recommended_lorry['max_weight']):,.0f} kg capacity). "
-        "It is the smallest available lorry that can safely carry the selected orders."
+        "It is the smallest available lorry with a verified physical arrangement."
     )
 elif selected_orders:
-    st.error(
-        f"No available lorry can carry the selected {selected_weight:,.0f} kg. "
-        "Add a larger lorry profile or reduce the selected orders."
-    )
+    st.warning("No lorry was verified by the quick packing check. A full plan search may still find a safe arrangement.")
 
 if lorry_overloaded:
-    st.error(
-        f"{lorry['plate_number']} cannot be used: selected orders weigh "
-        f"{selected_weight:,.0f} kg, exceeding its {lorry_capacity:,.0f} kg maximum by "
-        f"{selected_weight - lorry_capacity:,.0f} kg. Choose the recommended lorry."
-    )
+    st.error(f"{lorry['plate_number']} cannot be used: {lorry_issue}")
+elif selected_orders and fit_status == "unverified":
+    st.warning(f"{lorry['plate_number']}: {fit_message}")
 
 st.divider()
-st.markdown("## Step 4 — Review Standardized Box Requirements")
-requirements = get_requirements_for_orders(selected_orders)
+st.markdown("### Box Requirements")
 if requirements:
     totals_by_order = {}
     for r in requirements:
@@ -237,13 +237,13 @@ else:
     st.info("Select at least one order to review its box requirements.")
 
 st.divider()
-st.markdown("## Step 5 — Generate Optimized Loading Plan")
+st.markdown("## Step 4 — Generate Optimized Loading Plan")
 
 if st.button(
     "Generate Optimized Plan",
     type="primary",
     use_container_width=True,
-    disabled=not selected_orders or lorry_overloaded or not recommended_lorry,
+    disabled=not selected_orders or lorry_overloaded,
 ):
     with st.spinner("Generating optimized loading plan..."):
         result = preview_optimization(lorry["lorry_id"], selected_orders)

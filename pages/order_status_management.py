@@ -55,11 +55,14 @@ with left:
         next_statuses = allowed_next_statuses(order["status"])
         if next_statuses:
             next_status = st.selectbox("Next Status", next_statuses, key=f"order_next_status_{order_id}")
+            if st.session_state.pop(f"clear_order_note_{order_id}", False):
+                st.session_state.pop(f"order_note_{order_id}", None)
             note = st.text_input("Operational Note", placeholder="Example: Physical loading completed", key=f"order_note_{order_id}")
             if st.button("Confirm Status Update", type="primary", use_container_width=True):
                 ok, msg = update_order_status(order_id, next_status, st.session_state.user_id, note)
                 if ok:
                     clear_draft(rf"order_(note|next_status)_{order_id}")
+                    st.session_state[f"clear_order_note_{order_id}"] = True
                     flash("success", msg)
                     st.rerun()
                 else:
