@@ -4,6 +4,7 @@ import re
 from database.db import db_session
 from database.schema import initialize_schema
 from services.order_service import place_order
+from services.phone_service import MALAYSIAN_PHONE_ERROR, normalize_malaysian_phone
 
 
 PAYMENT_METHODS = [
@@ -40,13 +41,8 @@ def payment_status_label(status):
 
 
 def _valid_malaysian_mobile(value):
-    """MCMC national mobile formats: 011 + 8 digits, other mobile prefixes + 7."""
-    number = re.sub(r"[\s-]", "", str(value or ""))
-    if number.startswith("+60"):
-        number = "0" + number[3:]
-    elif number.startswith("60"):
-        number = "0" + number[2:]
-    return bool(re.fullmatch(r"(?:011[0-9]{8}|01[02346789][0-9]{7})", number))
+    """Compatibility wrapper around AquaLoad's shared Malaysian validator."""
+    return normalize_malaysian_phone(value) is not None
 
 
 def validate_payment_details(payment_method, details):
@@ -78,12 +74,12 @@ def validate_payment_details(payment_method, details):
         errors["bank"] = "Select a supported Malaysian bank."
     if payment_method == "DuitNow Mobile Number":
         if not _valid_malaysian_mobile(details.get("mobile")):
-            errors["mobile"] = "Enter a valid Malaysian mobile number, such as 0123456789 or +60123456789. 011 numbers are supported."
+            errors["mobile"] = MALAYSIAN_PHONE_ERROR
     if payment_method == "E-Wallet":
         if details.get("wallet") not in MALAYSIAN_EWALLETS:
             errors["wallet"] = "Select a supported e-wallet provider."
         if not _valid_malaysian_mobile(details.get("mobile")):
-            errors["mobile"] = "Enter a Malaysian mobile number: 0123456789 or 01112345678. +60 format is also accepted."
+            errors["mobile"] = MALAYSIAN_PHONE_ERROR
     return errors
 
 

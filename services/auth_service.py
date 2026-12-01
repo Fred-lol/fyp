@@ -6,6 +6,10 @@ import re
 from database.db import db_session
 from database.schema import initialize_schema
 from constants import ROLES, STAFF_ROLES, THEME_PREFERENCES, MALAYSIA_STATES
+from services.phone_service import (
+    MALAYSIAN_PHONE_ERROR,
+    normalize_malaysian_phone,
+)
 
 
 def hash_password(password: str):
@@ -51,8 +55,7 @@ def valid_email(email: str) -> bool:
 
 
 def valid_phone(phone: str) -> bool:
-    cleaned = re.sub(r"[\s\-()]", "", phone)
-    return re.match(r"^\+?[0-9]{9,15}$", cleaned) is not None
+    return normalize_malaysian_phone(phone) is not None
 
 
 def is_staff_style_email(email: str) -> bool:
@@ -77,6 +80,9 @@ def create_user(
 ):
     initialize_schema()
     email = email.strip().lower()
+    normalized_phone = normalize_malaysian_phone(phone_number)
+    if not normalized_phone:
+        raise ValueError(MALAYSIAN_PHONE_ERROR)
     salt, pw_hash = hash_password(password)
     try:
         with db_session() as conn:
@@ -88,7 +94,7 @@ def create_user(
                 ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
                 """,
                 (
-                    full_name.strip(), email, phone_number.strip(), address.strip(),
+                    full_name.strip(), email, normalized_phone, address.strip(),
                     city.strip(), state.strip(), postcode.strip(), latitude, longitude,
                     pw_hash, salt, role, status,
                 ),
@@ -107,8 +113,9 @@ def register_customer(full_name, email, phone_number, address, city, state, post
         return False, "Please enter a valid email address."
     if is_staff_style_email(email):
         return False, "AquaLoad staff accounts cannot be created through customer registration."
-    if not valid_phone(phone_number):
-        return False, "Please enter a valid phone number."
+    normalized_phone = normalize_malaysian_phone(phone_number)
+    if not normalized_phone:
+        return False, MALAYSIAN_PHONE_ERROR
     if not city.strip():
         return False, "Please enter your city."
     if state not in MALAYSIA_STATES:
@@ -125,7 +132,7 @@ def register_customer(full_name, email, phone_number, address, city, state, post
             return False, "An account with this email address already exists."
     try:
         create_user(
-            full_name, email, phone_number, password, role=ROLES["CUSTOMER"],
+            full_name, email, normalized_phone, password, role=ROLES["CUSTOMER"],
             address=address, city=city, state=state, postcode=postcode,
         )
         return True, "Your AquaLoad account has been created successfully."
@@ -143,21 +150,28 @@ def authenticate_user(email: str, password: str):
         return None, "This account is currently inactive."
     if not verify_password(password, row["password_salt"], row["password_hash"]):
         return None, "Incorrect email or password."
-    return dict(row), None
+    user = dict(row)
+    user["phone_number"] = normalize_malaysian_phone(user.get("phone_number")) or user.get("phone_number")
+    return user, None
 
 
 def get_user(user_id):
     initialize_schema()
     with db_session() as conn:
         row = conn.execute("SELECT * FROM users WHERE user_id=?", (user_id,)).fetchone()
-    return dict(row) if row else None
+    if not row:
+        return None
+    result = dict(row)
+    result["phone_number"] = normalize_malaysian_phone(result.get("phone_number")) or result.get("phone_number")
+    return result
 
 
 def update_profile(user_id, full_name, phone_number, address="", city="", state="", postcode=""):
     if not full_name.strip():
         return False, "Full name is required."
-    if not valid_phone(phone_number):
-        return False, "Please enter a valid phone number."
+    normalized_phone = normalize_malaysian_phone(phone_number)
+    if not normalized_phone:
+        return False, MALAYSIAN_PHONE_ERROR
     if not city.strip() or state not in MALAYSIA_STATES:
         return False, "City and state are required."
     if not re.match(r"^\d{5}$", postcode.strip()):
@@ -170,7 +184,7 @@ def update_profile(user_id, full_name, phone_number, address="", city="", state=
                 updated_at=CURRENT_TIMESTAMP
             WHERE user_id=?
             """,
-            (full_name.strip(), phone_number.strip(), address.strip(), city.strip(), state, postcode.strip(), user_id),
+            (full_name.strip(), normalized_phone, address.strip(), city.strip(), state, postcode.strip(), user_id),
         )
     return True, "Profile updated successfully. Future orders will use your latest location for collection-point assignment."
 
@@ -206,15 +220,18 @@ def update_theme_preference(user_id, preference):
 
 
 def reset_password_with_phone(email, phone_number, new_password):
+    normalized_phone = normalize_malaysian_phone(phone_number)
+    if not normalized_phone:
+        return False, MALAYSIAN_PHONE_ERROR
     password_valid, password_error = validate_password_strength(new_password)
     if not password_valid:
         return False, password_error
     with db_session() as conn:
         row = conn.execute(
-            "SELECT * FROM users WHERE LOWER(email)=LOWER(?) AND phone_number=? AND status='Active'",
-            (email.strip(), phone_number.strip()),
+            "SELECT * FROM users WHERE LOWER(email)=LOWER(?) AND status='Active'",
+            (email.strip(),),
         ).fetchone()
-        if not row:
+        if not row or normalize_malaysian_phone(row.get("phone_number")) != normalized_phone:
             return False, "The email and phone number do not match an active account."
         salt, pw_hash = hash_password(new_password)
         conn.execute(

@@ -5,6 +5,7 @@ from math import ceil
 
 from database.db import db_session
 from database.schema import initialize_schema
+from services.phone_service import display_malaysian_phone
 from constants import (
     EDITABLE_ORDER_STATUSES,
     CANCELLABLE_ORDER_STATUSES,
@@ -302,6 +303,7 @@ def get_order(order_id, customer_id=None):
         ).fetchone()
 
     result = dict(order)
+    result["customer_phone"] = display_malaysian_phone(result.get("customer_phone"))
     result["items"] = [dict(r) for r in items]
     result["history"] = [dict(r) for r in history]
     result["box_requirements"] = [dict(r) for r in reqs]

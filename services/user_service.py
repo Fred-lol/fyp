@@ -1,25 +1,42 @@
 from database.db import db_session
 from database.schema import initialize_schema
 from constants import USER_STATUSES
+from services.phone_service import display_malaysian_phone, phone_search_patterns
 
 
-def list_users(search="", role="All", status="All"):
-    initialize_schema()
+def _user_query(search="", role="All", status="All"):
     sql = "SELECT user_id, full_name, email, phone_number, role, status, created_at FROM users WHERE 1=1"
     params = []
     if search.strip():
-        sql += " AND (LOWER(full_name) LIKE ? OR LOWER(email) LIKE ?)"
-        q = f"%{search.strip().lower()}%"
-        params += [q, q]
+        clauses = ["LOWER(full_name) LIKE ?", "LOWER(email) LIKE ?"]
+        query = f"%{search.strip().lower()}%"
+        params.extend((query, query))
+        phone_patterns = phone_search_patterns(search)
+        clauses.extend("LOWER(phone_number) LIKE ?" for _ in phone_patterns)
+        params.extend(pattern.lower() for pattern in phone_patterns)
+        sql += " AND (" + " OR ".join(clauses) + ")"
     if role != "All":
         sql += " AND role=?"
         params.append(role)
     if status != "All":
         sql += " AND status=?"
         params.append(status)
+    return sql, params
+
+
+def _normalize_user_rows(rows):
+    users = [dict(row) for row in rows]
+    for user in users:
+        user["phone_number"] = display_malaysian_phone(user.get("phone_number"))
+    return users
+
+
+def list_users(search="", role="All", status="All"):
+    initialize_schema()
+    sql, params = _user_query(search, role, status)
     sql += " ORDER BY created_at DESC"
     with db_session() as conn:
-        return [dict(r) for r in conn.execute(sql, params).fetchall()]
+        return _normalize_user_rows(conn.execute(sql, params).fetchall())
 
 
 def user_counts():
@@ -34,18 +51,7 @@ def user_counts():
 def load_user_management(search="", role="All", status="All", sort="Newest first"):
     """Load account metrics and the filtered table in one database session."""
     initialize_schema()
-    sql = "SELECT user_id, full_name, email, phone_number, role, status, created_at FROM users WHERE 1=1"
-    params = []
-    if search.strip():
-        sql += " AND (LOWER(full_name) LIKE ? OR LOWER(email) LIKE ?)"
-        query = f"%{search.strip().lower()}%"
-        params += [query, query]
-    if role != "All":
-        sql += " AND role=?"
-        params.append(role)
-    if status != "All":
-        sql += " AND status=?"
-        params.append(status)
+    sql, params = _user_query(search, role, status)
     sort_orders = {
         "Newest first": "created_at DESC",
         "Oldest first": "created_at ASC",
@@ -65,7 +71,7 @@ def load_user_management(search="", role="All", status="All", sort="Newest first
             FROM users
             """
         ).fetchone()
-        rows = [dict(row) for row in conn.execute(sql, params).fetchall()]
+        rows = _normalize_user_rows(conn.execute(sql, params).fetchall())
     return dict(counts), rows
 
 

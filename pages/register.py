@@ -16,6 +16,7 @@ from services.auth_service import (
     email_exists, is_staff_style_email, register_customer, valid_email, valid_phone,
     validate_password_strength,
 )
+from services.phone_service import MALAYSIAN_PHONE_ERROR
 from services.location_service import cities_for_state, malaysia_locations, postcodes_for_city
 from constants import MALAYSIA_STATES
 
@@ -656,7 +657,7 @@ def registration_details_fragment():
     """Keep normal registration input updates local to this part of the page."""
     full_name_value = st.text_input("Full Name", placeholder="Enter your full name", key="register_full_name", autocomplete="name")
     email_value = st.text_input("Email Address", placeholder="Enter your email address", key="register_email", autocomplete="email")
-    phone_value = st.text_input("Phone Number", placeholder="Example: 0123456789", key="register_phone", autocomplete="tel")
+    phone_value = st.text_input("Phone Number", placeholder="Example: +60123456789", key="register_phone", autocomplete="tel")
     address_value = st.text_input("Address (optional)", placeholder="Enter your address", key="register_address", autocomplete="street-address")
     state_value = st.selectbox(
         "State / Federal Territory", MALAYSIA_STATES,
@@ -805,9 +806,7 @@ if create_account:
         phone_number
     ):
 
-        st.error(
-            "Please enter a valid phone number."
-        )
+        st.error(MALAYSIAN_PHONE_ERROR)
 
 
     # --------------------------------------------------------
