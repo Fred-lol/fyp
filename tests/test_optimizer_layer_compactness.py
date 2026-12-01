@@ -1,0 +1,117 @@
+from optimization.cavities import isolated_box_count, layer_clearance_area
+from optimization.constraints import loading_sequence_key
+from optimization.optimizer import _compactness_score, _make_placement, generate_plan
+from optimization.validation import validate_plan
+
+
+def _h1_case():
+    lorry = {
+        "plate_number": "H1",
+        "internal_length": 200.0,
+        "internal_width": 120.0,
+        "internal_height": 120.0,
+        "max_weight": 1000.0,
+    }
+    boxes = [
+        {"order_id": 10, "box_profile_id": 2, "box_instance": i,
+         "length": 67.5, "width": 40.5, "height": 36.0, "loaded_weight": 50.0}
+        for i in range(1, 9)
+    ]
+    boxes.extend(
+        {"order_id": 10, "box_profile_id": 8, "box_instance": i,
+         "length": 30.0, "width": 35.0, "height": 35.0, "loaded_weight": 20.0}
+        for i in (9, 10)
+    )
+    # Reproduce the saved H1 plan #7 geometry from before compaction. Four
+    # large boxes were stacked and the two small boxes filled the gate edge.
+    coords = [
+        (132.5, 0.0, 0.0), (132.5, 40.5, 0.0),
+        (132.5, 0.0, 36.0), (132.5, 40.5, 36.0),
+        (65.0, 0.0, 0.0), (65.0, 40.5, 0.0),
+        (65.0, 0.0, 36.0), (65.0, 40.5, 36.0),
+        (35.0, 0.0, 0.0), (5.0, 0.0, 0.0),
+    ]
+    saved = []
+    for box, (x, y, z) in zip(boxes, coords):
+        dims = (box["length"], box["width"], box["height"])
+        p = _make_placement(box, (x, y, z), dims)
+        saved.append(p)
+    saved.sort(key=loading_sequence_key)
+    for sequence, placement in enumerate(saved, 1):
+        placement["sequence_number"] = sequence
+    return lorry, boxes, saved
+
+
+def test_layer_clearance_and_isolated_boxes_measure_open_gaps():
+    a = {"x": 0, "y": 0, "z": 0, "placed_length": 10, "placed_width": 10,
+         "placed_height": 10, "loaded_weight": 1}
+    b = {**a, "x": 15}
+    touching = {**a, "x": 10}
+    assert layer_clearance_area([a, touching]) == 0
+    assert layer_clearance_area([a, b]) == 50
+    assert isolated_box_count([a, touching]) == 0
+    assert isolated_box_count([a, b]) == 2
+
+
+def test_h1_saved_plan_repack_reduces_clearance_and_stacking_safely():
+    lorry, boxes, saved = _h1_case()
+    assert validate_plan(saved, lorry, 440.0, expected_boxes=boxes)[0]
+
+    result = generate_plan(lorry, boxes)
+    assert result["success"], result["message"]
+    placements = result["placements"]
+    assert validate_plan(placements, lorry, 440.0, expected_boxes=boxes)[0]
+    assert len(placements) == len(boxes)
+    assert result["metrics"]["layer_clearance_area_cm2"] < layer_clearance_area(saved)
+    assert result["metrics"]["stacked_box_count"] < sum(p["z"] > 0 for p in saved)
+    assert _compactness_score(placements, lorry) < _compactness_score(saved, lorry)
+
+
+def test_vrc6228_saved_plan_repack_closes_cavity_and_reduces_depth():
+    lorry = {
+        "plate_number": "VRC6228",
+        "internal_length": 290.0,
+        "internal_width": 160.0,
+        "internal_height": 160.0,
+        "max_weight": 1000.0,
+    }
+    specs = [
+        (4, 1, 82.5, 50.0, 41.0, 100.0),
+        (3, 2, 72.0, 48.5, 38.5, 75.0),
+        (1, 3, 51.0, 34.5, 34.0, 35.0),
+        (1, 4, 51.0, 34.5, 34.0, 35.0),
+        (1, 5, 51.0, 34.5, 34.0, 35.0),
+        (8, 6, 30.0, 35.0, 35.0, 20.0),
+    ]
+    boxes = [
+        {"order_id": 17, "box_profile_id": profile, "box_instance": instance,
+         "length": length, "width": width, "height": height, "loaded_weight": weight}
+        for profile, instance, length, width, height, weight in specs
+    ]
+    saved_positions = [
+        (207.5, 0.0, 0.0, 82.5, 50.0, 41.0),
+        (135.5, 0.0, 0.0, 72.0, 48.5, 38.5),
+        (101.0, 0.0, 0.0, 34.5, 51.0, 34.0),
+        (66.5, 0.0, 0.0, 34.5, 51.0, 34.0),
+        (32.0, 0.0, 0.0, 34.5, 51.0, 34.0),
+        (2.0, 0.0, 0.0, 30.0, 35.0, 35.0),
+    ]
+    saved = [
+        _make_placement(box, (x, y, z), (length, width, height))
+        for box, (x, y, z, length, width, height) in zip(boxes, saved_positions)
+    ]
+    saved.sort(key=loading_sequence_key)
+    for sequence, placement in enumerate(saved, 1):
+        placement["sequence_number"] = sequence
+    assert validate_plan(saved, lorry, 300.0, expected_boxes=boxes)[0]
+
+    result = generate_plan(lorry, boxes)
+    assert result["success"], result["message"]
+    placements = result["placements"]
+    assert validate_plan(placements, lorry, 300.0, expected_boxes=boxes)[0]
+    assert result["metrics"]["internal_gap_volume_cm3"] < 7294.5
+    assert result["metrics"]["occupied_length_cm"] < 288.0
+    assert result["metrics"]["lateral_face_contact_cm2"] > 8174.25
+    assert result["metrics"]["isolated_box_count"] == 0
+    assert result["metrics"]["optimization_seconds"] < 10.0
+

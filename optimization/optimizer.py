@@ -12,7 +12,7 @@ from time import perf_counter
 from optimization.constraints import orientations, fully_supported, loading_sequence_key, stack_loads_valid
 from optimization.validation import boxes_overlap, inside_lorry, validate_plan
 from optimization.scoring import volume, utilization_percent, center_of_mass_xy
-from optimization.cavities import internal_gaps, lateral_contact
+from optimization.cavities import internal_gaps, isolated_box_count, lateral_contact, layer_clearance_area
 
 
 BASELINE_STRATEGIES = (
@@ -257,13 +257,41 @@ def _compactness_score(placements, lorry):
     far_z = max(item["z"] + item["placed_height"] for item in placements)
     center_x, center_y = center_of_mass_xy(placements)
     balance = abs(center_x - float(lorry["internal_length"]) / 2) + abs(center_y - float(lorry["internal_width"]) / 2)
-    # Three-dimensional internal cavities dominate. Among gap-equivalent
-    # candidates prefer the floor, then side contact and compact footprint.
+    # Completely enclosed cavities and open clearance inside each occupied
+    # layer are separate measurements. The normalized secondary cost balances
+    # tighter layers against occupied depth, contact, isolation and stacking;
+    # a single lexicographic metric caused the beam search to over-optimize one
+    # dimension (for example, narrow depth while scattering boxes across width).
     raised_volume = sum(volume(p["placed_length"], p["placed_width"], p["placed_height"])
                         for p in placements if float(p["z"]) > 1e-7)
+    total_footprint = sum(float(p["placed_length"]) * float(p["placed_width"])
+                          for p in placements)
+    total_volume = sum(volume(p["placed_length"], p["placed_width"], p["placed_height"])
+                       for p in placements)
+    vertical_surface_area = sum(
+        2 * float(p["placed_height"]) * (float(p["placed_length"]) + float(p["placed_width"]))
+        for p in placements
+    )
+    clearance_area = layer_clearance_area(placements)
+    isolated_count = isolated_box_count(placements)
+    contact_area = lateral_contact(placements)
+    clearance_ratio = clearance_area / max(total_footprint, 1e-9)
+    isolated_ratio = isolated_count / max(len(placements), 1)
+    contact_ratio = min(1.0, 2 * contact_area / max(vertical_surface_area, 1e-9))
+    depth_ratio = far_x / max(float(lorry["internal_length"]), 1e-9)
+    raised_ratio = raised_volume / max(total_volume, 1e-9)
+    compactness_cost = (
+        3.0 * clearance_ratio
+        + depth_ratio
+        + 1.5 * isolated_ratio
+        - 0.5 * contact_ratio
+        + 2.0 * raised_ratio
+    )
     return (internal_gaps(placements)["internal_gap_volume_cm3"],
-            round(raised_volume,6), -lateral_contact(placements),
-            round(far_x*far_y,6), round(far_x,6), round(far_z,6), round(balance,6))
+            round(raised_volume,6), round(compactness_cost, 9),
+            round(layer_clearance_area(placements),6), isolated_box_count(placements),
+            round(far_x,6), -lateral_contact(placements),
+            round(far_x*far_y,6), round(far_z,6), round(balance,6))
 
 
 
@@ -441,11 +469,15 @@ def generate_plan(lorry, boxes, *, time_limit_seconds=8.0, use_ml=True, refine=T
     elapsed = perf_counter() - started
     cavity_metrics = internal_gaps(placements, include_regions=True)
     logging.getLogger(__name__).info(
-        "optimizer=cavity-first-backtracking-v4 ml_inference=%s selected=%s/%s/%s seconds=%.4f internal_gap_cm3=%s",
-        ml_used, method, order_strategy, position_strategy, elapsed, cavity_metrics["internal_gap_volume_cm3"],
+        "optimizer=adaptive-balanced-clearance-v6 ml_inference=%s selected=%s/%s/%s seconds=%.4f internal_gap_cm3=%s layer_clearance_cm2=%s isolated=%s",
+        ml_used, method, order_strategy, position_strategy, elapsed,
+        cavity_metrics["internal_gap_volume_cm3"], layer_clearance_area(placements),
+        isolated_box_count(placements),
     )
     if method == "baseline" and timed_out:
         message = "Enhanced search reached its time limit; the original baseline layout passed independent validation and was selected."
+    elif timed_out:
+        message = "Search reached its time limit; the best complete arrangement found passed independent validation."
     else:
         message = "Best complete loading arrangement selected from the validated alternatives."
     if cavity_metrics["internal_gap_volume_cm3"] > 1e-7:
@@ -462,9 +494,11 @@ def generate_plan(lorry, boxes, *, time_limit_seconds=8.0, use_ml=True, refine=T
             **cavity_metrics,
             "optimality_proven": False,
             "lateral_face_contact_cm2": lateral_contact(placements),
+            "layer_clearance_area_cm2": layer_clearance_area(placements),
+            "isolated_box_count": isolated_box_count(placements),
             "pre_refinement_score": initial_score,
             "stacked_box_count": sum(p["z"] > 1e-7 for p in placements),
-            "optimizer_version": "cavity-first-backtracking-v4",
+            "optimizer_version": "adaptive-balanced-clearance-v6",
             "total_boxes": len(placements),
             "lorry_volume": lorry_volume,
             "used_volume": used_volume,

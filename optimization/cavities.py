@@ -53,3 +53,60 @@ def lateral_contact(placements):
             if abs(a['y']+a['placed_width']-b['y'])<1e-7 or abs(b['y']+b['placed_width']-a['y'])<1e-7:
                 contact += ox*oz
     return round(contact,6)
+
+
+def layer_clearance_area(placements):
+    """Measure open floor-plan clearance inside each occupied box layer.
+
+    For every distinct bottom height, calculate the footprint of the layer's
+    bounding rectangle minus the occupied box footprints. This measures gaps
+    between boxes without counting unused lorry capacity outside the cargo
+    group's own bounds. The result is in cm² and is a compactness signal, not
+    a load-restraint certification.
+    """
+    layers = {}
+    for p in placements:
+        z = round(float(p["z"]), 7)
+        layers.setdefault(z, []).append(p)
+
+    clearance = 0.0
+    for layer in layers.values():
+        min_x = min(float(p["x"]) for p in layer)
+        max_x = max(float(p["x"]) + float(p["placed_length"]) for p in layer)
+        min_y = min(float(p["y"]) for p in layer)
+        max_y = max(float(p["y"]) + float(p["placed_width"]) for p in layer)
+        envelope_area = (max_x - min_x) * (max_y - min_y)
+        occupied_area = sum(float(p["placed_length"]) * float(p["placed_width"]) for p in layer)
+        clearance += max(0.0, envelope_area - occupied_area)
+    return round(clearance, 6)
+
+
+def isolated_box_count(placements, eps=1e-7):
+    """Count boxes without a face-to-face neighbour (including vertical)."""
+    isolated = 0
+    for index, a in enumerate(placements):
+        ax, ay, az = (float(a[key]) for key in ("x", "y", "z"))
+        al, aw, ah = (float(a[key]) for key in ("placed_length", "placed_width", "placed_height"))
+        has_neighbour = False
+        for j, b in enumerate(placements):
+            if index == j:
+                continue
+            bx, by, bz = (float(b[key]) for key in ("x", "y", "z"))
+            bl, bw, bh = (float(b[key]) for key in ("placed_length", "placed_width", "placed_height"))
+            overlap_x = min(ax + al, bx + bl) - max(ax, bx)
+            overlap_y = min(ay + aw, by + bw) - max(ay, by)
+            overlap_z = min(az + ah, bz + bh) - max(az, bz)
+            if ((abs(ax + al - bx) <= eps or abs(bx + bl - ax) <= eps)
+                    and overlap_y > eps and overlap_z > eps):
+                has_neighbour = True
+            elif ((abs(ay + aw - by) <= eps or abs(by + bw - ay) <= eps)
+                    and overlap_x > eps and overlap_z > eps):
+                has_neighbour = True
+            elif ((abs(az + ah - bz) <= eps or abs(bz + bh - az) <= eps)
+                    and overlap_x > eps and overlap_y > eps):
+                has_neighbour = True
+            if has_neighbour:
+                break
+        if not has_neighbour:
+            isolated += 1
+    return isolated
