@@ -173,7 +173,19 @@ def _create_ready_demo_order(customer_id, staff_id, marker, items):
         _ensure_demo_payment(existing, customer_id)
         return existing
     selected = [(_product_id(name), weight) for name, weight in items]
-    ok, _, order_id = place_order(customer_id, selected)
+    # Seeded orders also need an explicit collection point. Pick a delivery
+    # point independently of the demo customer's registered address.
+    with db_session() as conn:
+        point = conn.execute(
+            """SELECT collection_point_id FROM collection_points
+               WHERE status='Available' AND state<>'Perlis'
+               ORDER BY collection_point_id LIMIT 1"""
+        ).fetchone()
+    if not point:
+        return None
+    ok, _, order_id = place_order(
+        customer_id, selected, collection_point_id=point["collection_point_id"]
+    )
     if not ok:
         return None
     # Replace generic first history note with a repeat-safe marker on an

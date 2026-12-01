@@ -19,12 +19,19 @@ class StockAndThemeTests(unittest.TestCase):
 
     def test_stock_deducts_and_restores_on_cancel(self):
         uid = create_user("Customer", "customer@test.com", "0123456789", "12345678", role=ROLES["CUSTOMER"])
-        ok, _ = add_product("Test Fish", "Fish", "", "kg", 10, "Available", updated_by=uid)
+        ok, _ = add_product("Test Fish", "Fish", "", "kg", 100, "Available", updated_by=uid)
         self.assertTrue(ok)
         product = get_product(1)
-        ok, _, order_id = place_order(uid, [(product["product_id"], 3)])
+        with db.db_session() as conn:
+            point_id = conn.execute(
+                """INSERT INTO collection_points(point_name,city,state,postcode,status)
+                   VALUES('Test Point','Kangar','Perlis','01000','Available')"""
+            ).lastrowid
+        ok, _, order_id = place_order(
+            uid, [(product["product_id"], 50)], collection_point_id=point_id
+        )
         self.assertTrue(ok)
-        self.assertEqual(get_product(product["product_id"])["stock_quantity"], 7)
+        self.assertEqual(get_product(product["product_id"])["stock_quantity"], 50)
         ok, _ = cancel_order(order_id, uid)
         self.assertTrue(ok)
         self.assertEqual(get_product(product["product_id"])["stock_quantity"], 10)

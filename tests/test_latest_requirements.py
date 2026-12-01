@@ -34,12 +34,12 @@ class LatestRequirementTests(unittest.TestCase):
             )
             self.assertTrue(created, message)
         with db.db_session() as conn:
-            conn.execute(
+            self.pickup_point_id = conn.execute(
                 """
                 INSERT INTO collection_points(point_name,city,state,postcode,latitude,longitude,status)
                 VALUES('Kangar Wholesale Collection Point','Kangar','Perlis','01000',6.4414,100.1986,'Available')
                 """
-            )
+            ).lastrowid
             self.delivery_point_id = conn.execute(
                 """
                 INSERT INTO collection_points(point_name,city,state,postcode,latitude,longitude,status)
@@ -64,7 +64,9 @@ class LatestRequirementTests(unittest.TestCase):
         pass
 
     def _order(self, kg):
-        ok, _, order_id = place_order(self.customer, [(1, kg)])
+        ok, _, order_id = place_order(
+            self.customer, [(1, kg)], collection_point_id=self.pickup_point_id
+        )
         self.assertTrue(ok)
         return order_id
 

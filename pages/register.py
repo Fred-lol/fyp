@@ -675,7 +675,7 @@ def registration_details_fragment():
         key=f"register_postcode_{state_value}_{city_value}",
         help="Only postcodes valid for the selected city are shown.",
     )
-    st.caption("Select your state, city and valid postcode. AquaLoad uses this location to assign a suitable collection point when you place an order.")
+    st.caption("Select your state, city and valid postcode for your customer profile. You can choose any available collection point at checkout.")
     return full_name_value, email_value, phone_value, address_value, city_value, state_value, postcode_value
 
 

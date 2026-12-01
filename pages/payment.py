@@ -16,7 +16,6 @@ from components.navigation import customer_sidebar
 from services.payment_service import (MALAYSIAN_BANKS, MALAYSIAN_EWALLETS, PAYMENT_METHODS,
     checkout_summary, complete_demo_payment, validate_payment_details)
 from services.collection_point_service import list_collection_points
-from services.auth_service import get_user
 from services.quantity_service import (
     MIN_ORDER_QUANTITY_KG,
     INSUFFICIENT_MINIMUM_STOCK_ERROR,
@@ -49,6 +48,13 @@ st.html("""<style>
 def field_error(errors, field):
     if errors.get(field):
         st.error(errors[field])
+
+
+def clear_collection_point_error():
+    """Clear the point-specific validation message after a selection changes."""
+    errors = dict(st.session_state.get('payment_errors') or {})
+    errors.pop('collection_point', None)
+    st.session_state.payment_errors = errors
 
 
 def sanitize_numeric(value, limit, *, groups=None, slash_after=None):
@@ -216,11 +222,10 @@ if st.session_state.get('checkout_fingerprint') != fingerprint:
     except Exception:
         st.error("Your order could not be refreshed. Check your connection and try again.")
         st.stop()
-    customer = get_user(st.session_state.user_id) or {}
-    points = list_collection_points('Available')
-    if (customer.get('state') or '').strip() == 'Perlis':
-        points = [point for point in points if point['state'] == 'Perlis']
-    st.session_state.checkout_points = points
+    st.session_state.checkout_points = list_collection_points('Available')
+    # Start each new cart checkout without an old collection-point choice;
+    # preserve it across reruns while the cart fingerprint stays unchanged.
+    st.session_state.payment_point_id = None
     st.session_state.payment_errors = {}
 summary = st.session_state.checkout_snapshot
 if not summary['items'] or len(summary['items']) != len(cart):
@@ -257,7 +262,12 @@ with left:
         for line in summary['items']:
             st.html(f'<div class="aq-checkout-line"><div><strong>{escape(line["product_name"])}</strong><br><small>{line["quantity"]:.1f} kg &times; RM {line["unit_price"]:,.2f} / kg</small></div><strong>RM {line["line_total"]:,.2f}</strong></div>')
         st.html(f'<div class="aq-checkout-total"><span>{summary["total_weight_kg"]:g} kg total</span><strong>RM {summary["total_amount"]:,.2f}</strong></div>')
-        point_id = st.selectbox('Collection point', list(point_map), index=None, placeholder='Select your collection point', key='payment_point_id', format_func=lambda pid: f'{point_map[pid]["point_name"]} - {point_map[pid]["state"]}')
+        point_id = st.selectbox(
+            'Collection point', list(point_map), index=None,
+            placeholder='Select your collection point', key='payment_point_id',
+            format_func=lambda pid: f'{point_map[pid]["point_name"]} - {point_map[pid]["state"]}',
+            on_change=clear_collection_point_error,
+        )
         field_error(st.session_state.get('payment_errors',{}), 'collection_point')
         if not points:
             st.error('No collection points are available. Please try again later.')

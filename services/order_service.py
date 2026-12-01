@@ -13,9 +13,7 @@ from constants import (
     ORDER_STATUS_TRANSITIONS,
 )
 from services.collection_point_service import (
-    recommend_collection_point,
     get_collection_point,
-    is_lorry_delivery_supported,
     is_local_kuala_perlis_pickup,
 )
 from services.box_service import list_box_inventory
@@ -71,11 +69,7 @@ def _customer(conn, customer_id):
 
 
 def place_order(customer_id, items, collection_point_id=None, *, _connection=None, expected_total=None):
-    """Create a Pending order with a chosen collection point and reserve stock.
-
-    ``collection_point_id`` is optional only for older internal callers such
-    as seed data. Customer checkout always supplies it before payment.
-    """
+    """Create a Pending order at the explicitly selected collection point."""
     initialize_schema()
     requested = {}
     for product_id, quantity in items:
@@ -96,15 +90,13 @@ def place_order(customer_id, items, collection_point_id=None, *, _connection=Non
             selected_point_id = int(collection_point_id)
         except (TypeError, ValueError):
             return False, "Select an available collection point before payment.", None
+    if selected_point_id is None:
+        return False, "Select an available collection point before payment.", None
 
     with (nullcontext(_connection) if _connection is not None else db_session()) as conn:
         customer = _customer(conn, customer_id)
         if not customer or customer["role"] != "Customer" or customer["status"] != "Active":
             return False, "Customer account was not found.", None
-        if not is_lorry_delivery_supported(dict(customer)):
-            service_area = customer["city"] or customer["state"] or "this location"
-            return False, f"Lorry delivery is not available to {service_area}. AquaLoad currently serves West Malaysia road-accessible locations only.", None
-
         product_ids = [pid for pid, _ in clean_items]
         placeholders = ",".join("?" for _ in product_ids)
         available = {
@@ -149,16 +141,12 @@ def place_order(customer_id, items, collection_point_id=None, *, _connection=Non
             if not selected_point:
                 return False, "The selected collection point is no longer available. Please choose another point.", None
             point = dict(selected_point)
-            if (customer["state"] or "").strip() == "Perlis" and point["state"] != "Perlis":
-                return False, "Customers registered in Perlis must choose a Perlis pickup point. Lorry delivery is not used for Perlis orders.", None
-        else:
-            point = recommend_collection_point(dict(customer))
         point_id = point["collection_point_id"] if point else None
         point_name = point["point_name"] if point else None
-        local_pickup = bool(point and is_local_kuala_perlis_pickup(dict(customer), point))
-        collection_assignment = "Local Pickup" if local_pickup else (
-            "Customer Selected" if selected_point_id is not None else "Automatic"
-        )
+        # Fulfilment follows the selected point, not the customer's registered
+        # state, city, postcode, address, or coordinates.
+        local_pickup = bool(point and is_local_kuala_perlis_pickup(None, point))
+        collection_assignment = "Local Pickup" if local_pickup else "Customer Selected"
 
         cur = conn.execute(
             """
@@ -195,10 +183,8 @@ def place_order(customer_id, items, collection_point_id=None, *, _connection=Non
         if point:
             if local_pickup:
                 note += f" Local pickup is arranged at {point['point_name']}; no lorry delivery is required."
-            elif selected_point_id is not None:
-                note += f" Customer selected collection point: {point['point_name']}."
             else:
-                note += f" Collection point automatically assigned to {point['point_name']} from the Customer's registered location."
+                note += f" Customer selected collection point: {point['point_name']}."
         conn.execute(
             "INSERT INTO order_status_history(order_id,status,updated_by,note) VALUES(?,?,?,?)",
             (order_id, "Pending", customer_id, note),
@@ -717,13 +703,7 @@ def set_collection_point(order_id, collection_point_id, updated_by=None):
     if not point or point["status"] != "Available":
         return False, "Select an available collection point."
     with db_session() as conn:
-        customer = conn.execute(
-            "SELECT u.state FROM seafood_orders o JOIN users u ON u.user_id=o.customer_id WHERE o.order_id=?",
-            (order_id,),
-        ).fetchone()
-        if customer and (customer["state"] or "").strip() == "Perlis" and point["state"] != "Perlis":
-            return False, "Perlis orders must remain at a Perlis pickup point. They cannot be assigned to a lorry route."
-        assignment = "Local Pickup" if customer and is_local_kuala_perlis_pickup(dict(customer), point) else "Staff Override"
+        assignment = "Local Pickup" if is_local_kuala_perlis_pickup(None, point) else "Staff Override"
         result = conn.execute(
             """
             UPDATE seafood_orders

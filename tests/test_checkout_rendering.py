@@ -37,6 +37,8 @@ def test_checkout_ui_validation_and_single_summary(monkeypatch, method):
     assert not app.exception
     def press():
         next(button for button in app.button if button.label=='Place Order').click().run()
+    initial_point = next(item for item in app.selectbox if item.key == 'payment_point_id')
+    assert initial_point.value is None
     press()
     assert calls['submit']==0
     assert 'collection_point' in app.session_state['payment_errors']
@@ -48,6 +50,7 @@ def test_checkout_ui_validation_and_single_summary(monkeypatch, method):
     }
     app.button(key=f"payment_method_select_{method_keys[method]}").click().run()
     app.selectbox(key='payment_point_id').set_value(1).run()
+    assert 'collection_point' not in app.session_state['payment_errors']
     press()
     if method=='Online Banking (FPX)':
         assert 'bank' in app.session_state['payment_errors']
@@ -111,3 +114,40 @@ def test_checkout_uses_current_cart_instead_of_stale_checkout_copy(monkeypatch):
     assert app.session_state['checkout_snapshot']['items'][0]['line_total']==1010.0
     assert app.session_state['checkout_snapshot']['total_amount']==1010.0
     assert queried==[[(1,50.5)]]
+
+
+@pytest.mark.parametrize('customer_state', ['Perlis', 'Pulau Pinang', 'Kedah'])
+def test_checkout_lists_same_available_points_for_every_customer_state(monkeypatch, customer_state):
+    import bootstrap
+    import components.navigation as nav
+    import services.payment_service as payment
+    import services.collection_point_service as points
+    import streamlit as st
+
+    monkeypatch.setattr(bootstrap, 'bootstrap_app', lambda: None)
+    monkeypatch.setattr(nav, 'customer_sidebar', lambda: None)
+    available_points = [
+        {'collection_point_id': 1, 'point_name': 'Kuala Perlis Point', 'state': 'Perlis', 'status': 'Available'},
+        {'collection_point_id': 2, 'point_name': 'Penang Point', 'state': 'Pulau Pinang', 'status': 'Available'},
+        {'collection_point_id': 3, 'point_name': 'Kedah Point', 'state': 'Kedah', 'status': 'Available'},
+    ]
+    monkeypatch.setattr(points, 'list_collection_points', lambda status: available_points)
+    monkeypatch.setattr(payment, 'checkout_summary', lambda items: {
+        'items': [{'product_id': 1, 'product_name': 'Fish', 'quantity': 50.0,
+                   'unit_price': 20, 'line_total': 1000, 'stock_quantity': 100,
+                   'availability_status': 'Available'}],
+        'total_weight_kg': 50.0,
+        'total_amount': 1000,
+    })
+    monkeypatch.setattr(st, 'switch_page', lambda page: None)
+    app = AppTest.from_file(Path('pages/payment.py').resolve())
+    app.session_state['user_id'] = {'Perlis': 21, 'Pulau Pinang': 22, 'Kedah': 23}[customer_state]
+    app.session_state['cart'] = {1: 50.0}
+    app.run()
+
+    assert not app.exception
+    selector = next(item for item in app.selectbox if item.key == 'payment_point_id')
+    assert selector.value is None
+    assert set(selector.options) == {
+        'Kuala Perlis Point - Perlis', 'Penang Point - Pulau Pinang', 'Kedah Point - Kedah'
+    }
