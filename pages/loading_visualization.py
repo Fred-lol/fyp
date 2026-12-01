@@ -18,7 +18,12 @@ from components.tables import render_dataframe
 from components.navigation import staff_sidebar, require_staff
 from components.alert_theme import notification_css
 from components.feedback import flash
-from services.optimization_service import list_plans, get_plan, save_optimization
+from services.optimization_service import (
+    list_plans,
+    get_plan,
+    save_optimization,
+    optimization_preview_is_current,
+)
 from services.loading_geometry import loading_geometry_metrics
 
 
@@ -53,6 +58,15 @@ page_header(
 
 preview_result = st.session_state.get("loading_plan_preview")
 is_preview = bool(preview_result and preview_result.get("success"))
+if is_preview:
+    current_preview, stale_message = optimization_preview_is_current(preview_result)
+    if not current_preview:
+        st.session_state.pop("loading_plan_preview", None)
+        st.session_state.pop("optimization_preview", None)
+        st.warning(stale_message)
+        if st.button("Back to Space Optimization", icon=":material/arrow_back:", type="primary"):
+            st.switch_page("pages/space_optimization.py")
+        st.stop()
 plans = ([{"plan_id": -1, "plate_number": "3D Preview", "collection_point": "Not saved yet"}]
          if is_preview else list_plans())
 if not plans:

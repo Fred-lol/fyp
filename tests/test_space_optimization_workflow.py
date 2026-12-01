@@ -35,6 +35,10 @@ def test_active_step_order_and_selected_load_before_lorry(monkeypatch):
     monkeypatch.setattr(lorry_service, "list_lorries", lambda _status: [lorry])
     monkeypatch.setattr(lorry_service, "is_valid_lorry_configuration", lambda _lorry: True)
     monkeypatch.setattr(optimization_service, "get_requirements_for_orders", lambda _orders: [requirement])
+    monkeypatch.setattr(optimization_service, "assess_lorry_fit", lambda *_args, **_kwargs: ("suitable", "ok"))
+    monkeypatch.setattr(optimization_service, "preview_optimization", lambda *_args, **_kwargs: {
+        "success": False, "message": "test preview result",
+    })
     monkeypatch.setattr(tables, "render_data_editor", lambda frame, **_kwargs: frame)
     monkeypatch.setattr(tables, "render_dataframe", lambda *_args, **_kwargs: None)
 
@@ -46,3 +50,13 @@ def test_active_step_order_and_selected_load_before_lorry(monkeypatch):
     assert text.index("Step 3 — Select Lorry") < text.index("Step 4 — Generate Optimized Loading Plan")
     assert any(element.label == "Selected Order Weight" and element.value == "40.0 kg" for element in app.metric)
     assert eligibility_calls == [None]
+
+    next(button for button in app.button if button.label == "Generate Optimized Plan").click().run(timeout=15)
+    assert not app.exception
+    saved_preview_signature = app.session_state["optimization_preview"]["ui_signature"]
+    requirement["length"] = 55.0
+    app.run(timeout=15)
+    assert not app.exception
+    assert app.session_state.get("optimization_preview") is None
+    assert app.session_state.get("loading_plan_preview") is None
+    assert app.session_state.get("optimization_preview") != saved_preview_signature

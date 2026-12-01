@@ -11,6 +11,7 @@ if str(PROJECT_DIR) not in sys.path:
 
 from components.form_drafts import clear_draft
 from components.form_state import reset_widget_state
+from components.widget_sync import sync_widget_from_source
 from bootstrap import bootstrap_app
 from components.cards import info_card
 from components.navigation import require_staff, staff_sidebar
@@ -307,6 +308,17 @@ def _dismiss_delete_dialog():
 @st.dialog("Update box inventory", on_dismiss=_dismiss_edit_dialog)
 def _show_edit_dialog(box):
     box_id = box["box_profile_id"]
+    quantity_key = f"edit_box_quantity_{box_id}"
+    source_quantity = int(box["inventory_quantity"] or 0)
+    reserved_quantity = int(box["reserved_quantity"] or 0)
+    sync_widget_from_source(
+        st.session_state,
+        quantity_key,
+        source_quantity,
+        source_token=(source_quantity, reserved_quantity),
+    )
+    status_key = f"edit_box_status_{box_id}"
+    sync_widget_from_source(st.session_state, status_key, box["status"])
     _show_feedback("box_inventory_dialog_message")
     st.caption(f"{box['box_name']} · {int(box['capacity_litre'])}L")
     st.text_input(
@@ -322,16 +334,14 @@ def _show_edit_dialog(box):
     st.caption(f"Reserved by active orders: {int(box['reserved_quantity'])}")
     st.number_input(
         "Physical quantity",
-        min_value=int(box["reserved_quantity"]),
-        value=int(box["inventory_quantity"] or 0),
+        min_value=reserved_quantity,
         step=1,
-        key=f"edit_box_quantity_{box_id}",
+        key=quantity_key,
     )
     st.selectbox(
         "Template status",
         BOX_STATUSES,
-        index=BOX_STATUSES.index(box["status"]),
-        key=f"edit_box_status_{box_id}",
+        key=status_key,
     )
     st.text_input("Update note (optional)", key=f"edit_box_note_{box_id}")
     st.button(

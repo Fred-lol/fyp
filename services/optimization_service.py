@@ -1,4 +1,6 @@
 from datetime import datetime, timedelta, timezone
+from hashlib import sha256
+import json
 
 from psycopg.errors import DeadlockDetected
 
@@ -153,6 +155,147 @@ def _collection_point_for_orders(order_ids):
     return pairs[0]
 
 
+def _preview_fingerprint(lorry, order_ids, collection_point_id, collection_point, boxes):
+    """Fingerprint the exact physical/display inputs used to build a preview."""
+    lorry_fields = (
+        "lorry_id", "plate_number", "internal_length", "internal_width",
+        "internal_height", "max_weight", "status",
+    )
+    box_fields = (
+        "order_id", "box_profile_id", "box_instance", "box_name",
+        "capacity_litre", "length", "width", "height", "loaded_weight",
+        "customer_name",
+    )
+
+    def numeric(value):
+        return round(float(value or 0), 9)
+
+    payload = {
+        "lorry": {
+            field: (numeric(lorry.get(field)) if field in {
+                "internal_length", "internal_width", "internal_height", "max_weight"
+            } else lorry.get(field))
+            for field in lorry_fields
+        },
+        "order_ids": sorted(int(value) for value in order_ids),
+        "collection_point_id": int(collection_point_id) if collection_point_id is not None else None,
+        "collection_point": str(collection_point or ""),
+        "boxes": [
+            {
+                field: (
+                    numeric(box.get(field))
+                    if field in {"length", "width", "height", "loaded_weight"}
+                    else int(box.get(field) or 0)
+                    if field in {"order_id", "box_profile_id", "box_instance", "capacity_litre"}
+                    else str(box.get(field) or "")
+                )
+                for field in box_fields
+            }
+            for box in sorted(
+                boxes,
+                key=lambda item: (
+                    int(item.get("order_id") or 0),
+                    int(item.get("box_profile_id") or 0),
+                    int(item.get("box_instance") or 0),
+                ),
+            )
+        ],
+    }
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def _eligible_order_ids(conn, order_ids):
+    if not order_ids:
+        return set()
+    marks = ",".join("?" for _ in order_ids)
+    rows = conn.execute(
+        f"""SELECT order_id FROM seafood_orders
+            WHERE order_id IN ({marks}) AND status='Ready for Loading'
+              AND COALESCE(collection_assignment,'') <> 'Local Pickup'
+              AND NOT EXISTS (SELECT 1 FROM loading_plan_orders po
+                              JOIN loading_plans p ON p.plan_id=po.plan_id
+                              WHERE po.order_id=seafood_orders.order_id AND p.status='Saved')""",
+        order_ids,
+    ).fetchall()
+    return {int(row["order_id"]) for row in rows}
+
+
+def _load_current_preview_inputs(conn, lorry_id, order_ids):
+    """Read the live source data used to verify or save an unsaved preview."""
+    current_lorry = conn.execute(
+        """SELECT lorry_id, plate_number, internal_length, internal_width, internal_height,
+                  max_weight, status
+           FROM lorry_profiles WHERE lorry_id=?""",
+        (lorry_id,),
+    ).fetchone()
+    if not current_lorry:
+        return None, "The selected lorry no longer exists. Choose another available lorry."
+
+    marks = ",".join("?" for _ in order_ids)
+    order_rows = conn.execute(
+        f"""SELECT order_id,status,collection_point_id,collection_point,collection_assignment
+            FROM seafood_orders WHERE order_id IN ({marks}) ORDER BY order_id""",
+        order_ids,
+    ).fetchall()
+    if {int(row["order_id"]) for row in order_rows} != set(order_ids):
+        return None, "One or more selected orders no longer exist. Generate the preview again."
+    destinations = {
+        (row["collection_point_id"], str(row["collection_point"] or ""))
+        for row in order_rows
+    }
+    if len(destinations) != 1 or None in {point_id for point_id, _ in destinations}:
+        return None, "The selected orders no longer share one collection point. Generate the preview again."
+    collection_point_id, collection_point = next(iter(destinations))
+
+    box_rows = conn.execute(
+        f"""SELECT r.order_id,r.box_profile_id,r.quantity,r.loaded_weight_per_box,
+                   b.box_name,b.capacity_litre,b.length,b.width,b.height,
+                   u.full_name customer_name
+            FROM order_box_requirements r
+            JOIN box_profiles b ON b.box_profile_id=r.box_profile_id
+            JOIN seafood_orders o ON o.order_id=r.order_id
+            JOIN users u ON u.user_id=o.customer_id
+            WHERE r.order_id IN ({marks}) AND b.status='Active'
+            ORDER BY r.order_id,b.capacity_litre DESC""",
+        order_ids,
+    ).fetchall()
+    boxes = []
+    box_counter = {}
+    for row in box_rows:
+        for _ in range(int(row["quantity"])):
+            order_id = int(row["order_id"])
+            box_counter[order_id] = box_counter.get(order_id, 0) + 1
+            boxes.append({
+                "order_id": order_id,
+                "box_profile_id": int(row["box_profile_id"]),
+                "box_instance": box_counter[order_id],
+                "box_name": row["box_name"],
+                "capacity_litre": int(row["capacity_litre"] or 0),
+                "length": float(row["length"]),
+                "width": float(row["width"]),
+                "height": float(row["height"]),
+                "loaded_weight": float(row["loaded_weight_per_box"]),
+                "customer_name": row["customer_name"],
+            })
+    if not boxes:
+        return None, "The selected orders no longer have active box requirements. Generate the preview again."
+
+    live_lorry = dict(current_lorry)
+    eligible_ids = _eligible_order_ids(conn, order_ids)
+    return {
+        "lorry": live_lorry,
+        "orders": [dict(row) for row in order_rows],
+        "boxes": boxes,
+        "collection_point_id": int(collection_point_id),
+        "collection_point": collection_point,
+        "eligible_order_ids": eligible_ids,
+        "fingerprint": _preview_fingerprint(
+            live_lorry, order_ids, collection_point_id, collection_point, boxes,
+        ),
+    }, None
+
+
 def preview_optimization(lorry_id, order_ids):
     lorry = get_lorry(lorry_id)
     if not lorry:
@@ -177,33 +320,76 @@ def preview_optimization(lorry_id, order_ids):
                 f"Lorry capacity: {max_weight:,.0f} kg. Please select a larger lorry or reduce the load."
             ),
         }
-    result = generate_plan(lorry, boxes)
+    # Keep the full current multi-start optimizer (including its ML ranking,
+    # repacking and refinement passes) on the real preview path. The short
+    # suitability check above is only advisory and never supplies coordinates.
+    result = generate_plan(lorry, boxes, time_limit_seconds=8.0, use_ml=True, refine=True)
     result["lorry"] = lorry
     result["order_ids"] = [int(x) for x in order_ids]
     result["collection_point_id"] = collection_point_id
     result["collection_point"] = collection_point
+    result["input_fingerprint"] = _preview_fingerprint(
+        lorry, order_ids, collection_point_id, collection_point, boxes,
+    )
     return result
+
+
+def optimization_preview_is_current(result):
+    """Check that an unsaved preview still matches live orders and geometry."""
+    if not result or not result.get("success") or not result.get("input_fingerprint"):
+        return False, "This preview is outdated. Generate a fresh loading plan before reviewing it."
+    order_ids = [int(value) for value in result.get("order_ids", [])]
+    if not order_ids or len(order_ids) != len(set(order_ids)):
+        return False, "The selected order list changed. Generate a fresh loading plan."
+    try:
+        with db_session() as conn:
+            current, error = _load_current_preview_inputs(
+                conn, int(result["lorry"]["lorry_id"]), order_ids,
+            )
+    except Exception:
+        return False, "The preview could not be checked against current data. Return to Space Optimization and generate it again."
+    if error:
+        return False, error
+    if current["eligible_order_ids"] != set(order_ids):
+        return False, "An order's status or assignment changed. Generate a fresh loading plan before reviewing it."
+    if current["lorry"].get("status") != "Available":
+        return False, "The selected lorry is no longer available. Generate a fresh loading plan."
+    if current["fingerprint"] != result["input_fingerprint"]:
+        return False, "The lorry, box requirements or destination changed. Generate a fresh loading plan before reviewing it."
+    return True, ""
 
 
 def save_optimization(result, created_by, mark_loaded=False):
     if not result or not result.get("success"):
         return False, "Only a valid loading plan can be saved.", None
     lorry = result["lorry"]
+    order_ids = [int(value) for value in result.get("order_ids", [])]
+    if not order_ids or len(order_ids) != len(set(order_ids)):
+        return False, "Loading plan not saved: the selected order list is missing or duplicated.", None
+    if not result.get("input_fingerprint"):
+        return False, "Loading plan not saved: this preview is outdated. Generate and review a fresh plan.", None
     planned_weight = sum(float(p.get("loaded_weight") or 0) for p in result.get("placements", []))
     with db_session() as conn:
-        # Re-check against the live lorry record immediately before saving.
-        # A preview may be stale if staff changed the lorry or its capacity in
-        # another session, so the database write must never rely on UI state.
-        current_lorry = conn.execute(
-            """
-            SELECT lorry_id, plate_number, internal_length, internal_width, internal_height,
-                   max_weight, status
-            FROM lorry_profiles WHERE lorry_id=?
-            """,
-            (lorry["lorry_id"],),
-        ).fetchone()
-        if not current_lorry:
-            return False, "The selected lorry no longer exists. Choose another available lorry.", None
+        # Compare the reviewed preview with current lorry, destination, and box
+        # inputs inside the save transaction. Never silently regenerate here:
+        # staff must review the exact coordinates that will be saved.
+        current, source_error = _load_current_preview_inputs(
+            conn, int(lorry["lorry_id"]), order_ids,
+        )
+        if source_error:
+            return False, f"Loading plan not saved: {source_error}", None
+        current_lorry = current["lorry"]
+        expected_boxes = current["boxes"]
+        if current["fingerprint"] != result["input_fingerprint"]:
+            return False, (
+                "Loading plan not saved: the lorry, destination or box requirements changed after review. "
+                "Return to Space Optimization and generate a fresh preview."
+            ), None
+        if current["eligible_order_ids"] != set(order_ids):
+            return False, (
+                "Loading plan not saved: one or more selected orders are no longer eligible or have already "
+                "been assigned. Refresh Step 1 and generate a fresh preview."
+            ), None
 
         live_capacity = float(current_lorry["max_weight"] or 0)
         if planned_weight > live_capacity + 1e-9:
@@ -214,49 +400,10 @@ def save_optimization(result, created_by, mark_loaded=False):
                 f"({excess_weight:,.0f} kg over capacity). Choose a larger lorry or remove orders."
             ), None
 
-        # Rebuild the live required-box list inside this transaction so an old
-        # preview cannot save a partial/stale arrangement after requirements or
-        # box templates changed in another session.
-        order_ids = [int(value) for value in result.get("order_ids", [])]
-        if not order_ids or len(order_ids) != len(set(order_ids)):
-            return False, "Loading plan not saved: the selected order list is missing or duplicated.", None
-        marks = ",".join("?" for _ in order_ids)
-        live_box_rows = conn.execute(
-            f"""
-            SELECT r.order_id,r.box_profile_id,r.quantity,r.loaded_weight_per_box,
-                   b.box_name,b.capacity_litre,b.length,b.width,b.height,
-                   u.full_name customer_name
-            FROM order_box_requirements r
-            JOIN box_profiles b ON b.box_profile_id=r.box_profile_id
-            JOIN seafood_orders o ON o.order_id=r.order_id
-            JOIN users u ON u.user_id=o.customer_id
-            WHERE r.order_id IN ({marks}) AND b.status='Active'
-            ORDER BY r.order_id,b.capacity_litre DESC
-            """,
-            order_ids,
-        ).fetchall()
-        expected_boxes = []
-        box_counter = {}
-        for row in live_box_rows:
-            for _ in range(int(row["quantity"])):
-                order_id = int(row["order_id"])
-                box_counter[order_id] = box_counter.get(order_id, 0) + 1
-                instance = box_counter[order_id]
-                expected_boxes.append({
-                    "order_id": order_id,
-                    "box_profile_id": int(row["box_profile_id"]),
-                    "box_instance": instance,
-                    "length": float(row["length"]),
-                    "width": float(row["width"]),
-                    "height": float(row["height"]),
-                    "loaded_weight": float(row["loaded_weight_per_box"]),
-                })
-
         # Validate exact coordinates, dimensions, order coverage, weight and
         # loading sequence again at the database write boundary.
-        physical_lorry = dict(current_lorry)
         layout_valid, layout_errors = validate_plan(
-            result.get("placements", []), physical_lorry, planned_weight,
+            result.get("placements", []), current_lorry, planned_weight,
             expected_boxes=expected_boxes,
         )
         if not layout_valid:
@@ -282,27 +429,6 @@ def save_optimization(result, created_by, mark_loaded=False):
                 f"{current_lorry['status']}. Choose an available lorry."
             ), None
 
-        # Revalidate eligibility at the write boundary; another action may
-        # have cancelled, loaded, or assigned these orders since the preview.
-        eligible = conn.execute(
-            f"""SELECT order_id FROM seafood_orders
-                WHERE order_id IN ({marks}) AND status='Ready for Loading'
-                  AND COALESCE(collection_assignment,'') <> 'Local Pickup'
-                  AND NOT EXISTS (SELECT 1 FROM loading_plan_orders po
-                                  JOIN loading_plans p ON p.plan_id=po.plan_id
-                                  WHERE po.order_id=seafood_orders.order_id AND p.status='Saved')""",
-            order_ids,
-        ).fetchall()
-        if {int(row['order_id']) for row in eligible} != set(order_ids):
-            return False, "Loading plan not saved: one or more selected orders are no longer eligible or have already been assigned. Refresh Step 1 and select eligible orders again.", None
-        if mark_loaded:
-            for order_id in result["order_ids"]:
-                order = conn.execute(
-                    "SELECT status FROM seafood_orders WHERE order_id=?",
-                    (order_id,),
-                ).fetchone()
-                if not order or order["status"] != "Ready for Loading":
-                    return False, f"Order #{order_id} must be Ready for Loading before it can be marked Loaded.", None
         cur = conn.execute(
             """
             INSERT INTO loading_plans(

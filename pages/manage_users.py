@@ -13,6 +13,7 @@ from bootstrap import bootstrap_app
 from components.cards import empty_state, metric_card
 from components.display import display_optional
 from components.display import friendly_datetime
+from components.widget_sync import sync_widget_from_source
 from components.navigation import require_staff, staff_sidebar
 from components.theme import apply_theme, page_header
 from components.tables import render_dataframe
@@ -105,6 +106,8 @@ def _dismiss_delete_dialog():
 @st.dialog("Update account status", on_dismiss=_dismiss_update_dialog)
 def _show_update_dialog(selected):
     user_id = selected["user_id"]
+    status_key = f"manage_status_{user_id}"
+    sync_widget_from_source(st.session_state, status_key, selected["status"])
     st.caption(f"{selected['full_name']} · {selected['email']}")
     st.text_input("Full name", value=selected["full_name"], disabled=True)
     st.text_input("Phone number", value=str(display_optional(selected.get("phone_number"))), disabled=True)
@@ -112,8 +115,7 @@ def _show_update_dialog(selected):
     st.selectbox(
         "Account status",
         USER_STATUSES,
-        index=USER_STATUSES.index(selected["status"]),
-        key=f"manage_status_{user_id}",
+        key=status_key,
     )
     st.caption("Only account status can be changed here. Other account details are protected.")
     st.button(

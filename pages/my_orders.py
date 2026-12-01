@@ -9,6 +9,7 @@ from components.navigation import customer_sidebar
 from components.cards import empty_state
 from components.display import friendly_datetime
 from components.feedback import flash
+from components.widget_sync import sync_widget_from_source
 from services.order_service import (
     cancellation_customer_message,
     list_customer_orders,
@@ -74,13 +75,18 @@ for o in orders:
         quantities = {}
         for item in detail['items']:
             if can_edit:
+                quantity_key = f"edit_{o['order_id']}_{item['order_item_id']}"
+                sync_widget_from_source(
+                    st.session_state,
+                    quantity_key,
+                    float(item['quantity']),
+                )
                 quantities[item['order_item_id']] = st.number_input(
                     f"{item['product_name']} ({item['unit']})",
                     min_value=0.0,
-                    value=float(item['quantity']),
                     step=float(ORDER_QUANTITY_STEP_KG),
                     format="%.1f",
-                    key=f"edit_{o['order_id']}_{item['order_item_id']}",
+                    key=quantity_key,
                 )
                 st.caption(
                     f"Minimum order: {MIN_ORDER_QUANTITY_LABEL} kg · Set to 0 to remove this item."

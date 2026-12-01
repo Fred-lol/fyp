@@ -163,6 +163,16 @@ if st.session_state.get("optimization_lorry_select") not in lorry_map:
     st.session_state["optimization_lorry_select"] = initial_label or next(iter(lorry_map))
 lorry_label = st.selectbox("Available Lorry", list(lorry_map), key="optimization_lorry_select")
 lorry = lorry_map[lorry_label]
+current_signature = (
+    int(point["collection_point_id"]),
+    tuple(sorted(int(order_id) for order_id in selected_orders)),
+    int(lorry["lorry_id"]),
+    float(lorry["internal_length"]),
+    float(lorry["internal_width"]),
+    float(lorry["internal_height"]),
+    float(lorry["max_weight"]),
+    requirements_key,
+)
 a, b, c, d = st.columns(4)
 with a: info_card("Plate Number", lorry["plate_number"])
 with b: info_card("Internal Size", f"{lorry['internal_length']:g} × {lorry['internal_width']:g} × {lorry['internal_height']:g} cm")
@@ -249,11 +259,18 @@ if st.button(
 ):
     with st.spinner("Generating optimized loading plan..."):
         result = preview_optimization(lorry["lorry_id"], selected_orders)
-        result["ui_signature"] = [lorry["lorry_id"], sorted(selected_orders)]
+        result["ui_signature"] = current_signature
     st.session_state.optimization_preview = result
 
 result = st.session_state.get("optimization_preview")
-current_signature = [lorry["lorry_id"], sorted(selected_orders)]
+if result and result.get("ui_signature") != current_signature:
+    # The selected orders can stay the same while box dimensions, quantities,
+    # lorry geometry or destination change. Do not display or forward old
+    # coordinates under those circumstances.
+    st.session_state.pop("optimization_preview", None)
+    st.session_state.pop("loading_plan_preview", None)
+    st.info("Loading inputs changed. Generate a fresh plan before previewing it.")
+    result = None
 if result and result.get("ui_signature") == current_signature:
     st.divider()
     st.markdown("## Optimization Result")
@@ -289,7 +306,7 @@ if result and result.get("ui_signature") == current_signature:
             if st.button("Regenerate", use_container_width=True):
                 with st.spinner("Regenerating plan..."):
                     regenerated = preview_optimization(lorry["lorry_id"], selected_orders)
-                    regenerated["ui_signature"] = [lorry["lorry_id"], sorted(selected_orders)]
+                    regenerated["ui_signature"] = current_signature
                 if regenerated.get("success") and _placement_signature(regenerated) == _placement_signature(result):
                     st.session_state.optimization_preview = regenerated
                     flash("info", "This is already the best valid loading plan. No changes were needed.")
@@ -306,11 +323,3 @@ if result and result.get("ui_signature") == current_signature:
                 # as loaded. The administrator approves that only after review.
                 st.session_state.loading_plan_preview = result
                 st.switch_page("pages/loading_visualization.py")
-                ok, msg, plan_id = save_optimization(result, st.session_state.user_id, mark_loaded=True)
-                if ok:
-                    st.session_state.selected_plan_id = plan_id
-                    st.session_state.optimization_preview = None
-                    flash("success", msg)
-                    st.switch_page("pages/loading_visualization.py")
-                else:
-                    st.error(msg)

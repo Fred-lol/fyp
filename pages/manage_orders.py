@@ -13,6 +13,7 @@ from bootstrap import bootstrap_app
 from components.theme import apply_theme, page_header
 from components.tables import render_dataframe
 from components.display import display_optional, friendly_datetime
+from components.widget_sync import sync_widget_from_source
 from components.navigation import staff_sidebar, require_staff
 from constants import ORDER_STATUSES
 from services.box_service import list_box_inventory
@@ -88,13 +89,23 @@ def _manual_box_requirements(order_id, total_weight, current_quantities, updated
         for i, box in enumerate(inventory):
             with cols[i % 2]:
                 profile_id = int(box["box_profile_id"])
+                quantity_key = f"manual_box_{order_id}_{profile_id}"
+                source_quantity = min(
+                    int(current_quantities.get(profile_id, 0)),
+                    int(box["available_quantity"]),
+                )
+                sync_widget_from_source(
+                    st.session_state,
+                    quantity_key,
+                    source_quantity,
+                    source_token=(source_quantity, int(box["available_quantity"])),
+                )
                 qty = st.number_input(
                     f"{int(box['capacity_litre'])}L quantity",
                     min_value=0,
                     max_value=int(box["available_quantity"]),
-                    value=min(current_quantities.get(profile_id, 0), int(box["available_quantity"])),
                     step=1,
-                    key=f"manual_box_{order_id}_{profile_id}",
+                    key=quantity_key,
                     help=f"Fixed internal dimensions: {box['length']:g} x {box['width']:g} x {box['height']:g} cm; max {box['max_seafood_weight_kg']:g} kg seafood per box; {box['available_quantity']} available.",
                 )
                 selections.append((profile_id, qty))

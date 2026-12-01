@@ -24,8 +24,15 @@ def test_preflight_accepts_horizontal_rotation(monkeypatch):
     monkeypatch.setattr(service, "get_lorry", lambda _: _lorry(length=50, width=100))
     monkeypatch.setattr(service, "_collection_point_for_orders", lambda _: (1, "Port"))
     monkeypatch.setattr(service, "build_box_instances", lambda _: [_box(90, 40, 20)])
-    monkeypatch.setattr(service, "generate_plan", lambda *_: {"success": True, "placements": []})
-    assert service.preview_optimization(1, [1])["success"]
+    optimizer_options = {}
+    def generate(_lorry, _boxes, **kwargs):
+        optimizer_options.update(kwargs)
+        return {"success": True, "placements": []}
+    monkeypatch.setattr(service, "generate_plan", generate)
+    result = service.preview_optimization(1, [1])
+    assert result["success"]
+    assert optimizer_options == {"time_limit_seconds": 8.0, "use_ml": True, "refine": True}
+    assert result["input_fingerprint"]
 
 
 def test_preflight_rejects_excess_volume_before_search(monkeypatch):

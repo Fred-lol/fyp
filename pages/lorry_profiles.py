@@ -13,6 +13,7 @@ from components.form_state import reset_widget_state
 from bootstrap import bootstrap_app
 from components.cards import empty_state, metric_card
 from components.display import friendly_datetime
+from components.widget_sync import sync_widget_from_source
 from components.navigation import require_staff, staff_sidebar
 from components.theme import apply_theme, page_header
 from components.tables import render_dataframe
@@ -196,6 +197,8 @@ def _dismiss_delete_dialog():
 @st.dialog("Update lorry profile", on_dismiss=_dismiss_edit_dialog)
 def _show_update_dialog(lorry):
     lorry_id = lorry["lorry_id"]
+    status_key = f"edit_lorry_status_{lorry_id}"
+    sync_widget_from_source(st.session_state, status_key, lorry["status"])
     _show_feedback("lorry_dialog_message")
     st.caption("Only the lorry status can be changed. Registration and capacity details are protected after creation.")
     st.text_input("Plate number", value=lorry["plate_number"], disabled=True)
@@ -209,13 +212,12 @@ def _show_update_dialog(lorry):
             st.number_input(label, value=float(value), step=1.0, disabled=True)
     st.number_input("Maximum load weight (kg)", value=float(lorry["max_weight"]), step=1.0, disabled=True)
     if lorry["status"] == "In Transit":
-        st.selectbox("Lorry status", ["In Transit"], disabled=True, key=f"edit_lorry_status_{lorry_id}")
+        st.selectbox("Lorry status", ["In Transit"], disabled=True, key=status_key)
         st.caption("In Transit is controlled automatically after boxes are loaded. Complete the trip before changing this lorry's availability.")
     else:
         st.selectbox(
             "Lorry status", MANUAL_LORRY_STATUSES,
-            index=MANUAL_LORRY_STATUSES.index(lorry["status"]),
-            key=f"edit_lorry_status_{lorry_id}",
+            key=status_key,
         )
         st.caption("Choose Unavailable to keep this lorry out of loading optimisation.")
         st.button("Save status", type="primary", use_container_width=True, on_click=_save_lorry_update, args=(lorry,))

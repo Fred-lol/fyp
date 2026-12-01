@@ -10,6 +10,7 @@ if str(PROJECT_DIR) not in sys.path:
 
 from components.form_drafts import clear_draft
 from components.form_state import reset_widget_state
+from components.widget_sync import sync_widget_from_source
 from bootstrap import bootstrap_app
 from components.theme import apply_theme, page_header
 from components.tables import render_dataframe
@@ -260,26 +261,36 @@ def _dismiss_delete_dialog():
 def _show_edit_dialog(product):
     product_id = product["product_id"]
     errors = st.session_state.get(f"seafood_update_errors_{product_id}", {})
+    category = LEGACY_CATEGORY_ALIASES.get(product["category"], product["category"])
+    if category not in SEAFOOD_CATEGORIES:
+        category = SEAFOOD_CATEGORIES[0]
+    edit_values = {
+        f"edit_seafood_name_{product_id}": product["product_name"],
+        f"edit_seafood_category_{product_id}": category,
+        f"edit_seafood_description_{product_id}": product.get("description") or "",
+        f"edit_seafood_status_{product_id}": product["availability_status"],
+        f"edit_seafood_price_{product_id}": float(product.get("unit_price") or 0),
+        f"edit_seafood_stock_{product_id}": float(product.get("stock_quantity") or 0),
+    }
+    for key, saved_value in edit_values.items():
+        sync_widget_from_source(st.session_state, key, saved_value)
     _show_feedback("seafood_dialog_message")
     st.caption("Update the product details and stock. Unit is fixed to kilograms (kg).")
     first, second = st.columns(2)
     with first:
-        st.text_input("Seafood name", value=product["product_name"], max_chars=80, key=f"edit_seafood_name_{product_id}")
+        st.text_input("Seafood name", max_chars=80, key=f"edit_seafood_name_{product_id}")
         _field_feedback(errors, "name", "Required. Use a clear product name, up to 80 characters.")
-        category = LEGACY_CATEGORY_ALIASES.get(product["category"], product["category"])
-        if category not in SEAFOOD_CATEGORIES:
-            category = SEAFOOD_CATEGORIES[0]
-        st.selectbox("Category", SEAFOOD_CATEGORIES, index=SEAFOOD_CATEGORIES.index(category), key=f"edit_seafood_category_{product_id}")
+        st.selectbox("Category", SEAFOOD_CATEGORIES, key=f"edit_seafood_category_{product_id}")
         st.text_input("Unit (fixed)", value="kg", disabled=True)
     with second:
-        st.number_input("Price (RM per kg)", min_value=0.0, value=float(product.get("unit_price") or 0), step=0.50, format="%.2f", key=f"edit_seafood_price_{product_id}")
+        st.number_input("Price (RM per kg)", min_value=0.0, step=0.50, format="%.2f", key=f"edit_seafood_price_{product_id}")
         _field_feedback(errors, "price", "Required. Enter a price above RM 0.00 per kg.")
-        st.number_input("Current stock (kg)", min_value=0.0, value=float(product["stock_quantity"] or 0), step=1.0, key=f"edit_seafood_stock_{product_id}")
+        st.number_input("Current stock (kg)", min_value=0.0, step=1.0, key=f"edit_seafood_stock_{product_id}")
         _field_feedback(errors, "stock", "Set stock to 0 only when the product is Unavailable.")
-        st.selectbox("Availability status", PRODUCT_STATUSES, index=PRODUCT_STATUSES.index(product["availability_status"]), key=f"edit_seafood_status_{product_id}")
+        st.selectbox("Availability status", PRODUCT_STATUSES, key=f"edit_seafood_status_{product_id}")
         st.file_uploader("Replace seafood image (optional)", type=["png", "jpg", "jpeg", "webp"], key=f"edit_seafood_image_{product_id}")
         _field_feedback(errors, "image", "Optional. PNG, JPG, JPEG, or WEBP; maximum 5 MB.")
-    st.text_area("Description (optional)", value=product.get("description") or "", max_chars=500, key=f"edit_seafood_description_{product_id}")
+    st.text_area("Description (optional)", max_chars=500, key=f"edit_seafood_description_{product_id}")
     _field_feedback(errors, "description", "Optional. Add handling, freshness, or preparation details (maximum 500 characters).")
     st.text_input("Stock update note (optional)", placeholder="Example: Physical stock count", key=f"edit_seafood_stock_note_{product_id}")
     if errors.get("form"):
