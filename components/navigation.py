@@ -73,7 +73,12 @@ header[data-testid="stHeader"],
   display:flex!important;align-items:center!important;justify-content:center!important;
   box-sizing:border-box!important;width:100vw!important;min-height:100vh!important;
   padding:24px!important;margin:0!important;overflow:auto!important;
-  background:var(--aq-bg,#f5fbfd)!important;
+  color-scheme:light!important;
+  --aq-bg:#f4f9fa;--aq-bg2:#ffffff;--aq-card:#ffffff;--aq-card2:#f9fcfd;
+  --aq-border:#d6e4e9;--aq-navy:#0b3958;--aq-text:#173a50;--aq-muted:#567184;
+  --aq-info-icon:#087ab0;--aq-primary-start:#087ead;--aq-primary-end:#087f86;
+  --aq-primary-hover-start:#076f9b;--aq-primary-hover-end:#087f86;--aq-on-primary:#ffffff;
+  background:linear-gradient(180deg,#f4f9fa 0%,#ffffff 100%)!important;
 }
 .st-key-session_expired_screen>div{width:min(100%,480px)!important;margin:auto!important}
 .st-key-session_expired_card{
@@ -87,6 +92,21 @@ header[data-testid="stHeader"],
 .aq-session-title{color:var(--aq-navy,#063b63);font-size:20px;font-weight:750;line-height:1.25}
 .aq-session-card p{margin:7px 0 0;color:var(--aq-text,#123b57);font-size:15px;line-height:1.55}
 .st-key-session_expired_login{margin-top:18px}
+.st-key-session_expired_screen .st-key-session_expired_card .st-key-session_expired_login button[data-testid="stBaseButton-primary"]{
+  min-height:48px!important;border:0!important;border-radius:10px!important;
+  color:#ffffff!important;-webkit-text-fill-color:#ffffff!important;
+  background:#087ead!important;opacity:1!important;transition:none!important;transform:none!important;
+}
+.st-key-session_expired_screen .st-key-session_expired_card .st-key-session_expired_login button[data-testid="stBaseButton-primary"] :is(p,span,div){
+  color:#ffffff!important;-webkit-text-fill-color:#ffffff!important;opacity:1!important;
+}
+.st-key-session_expired_screen .st-key-session_expired_card .st-key-session_expired_login button[data-testid="stBaseButton-primary"]:hover{
+  color:#ffffff!important;-webkit-text-fill-color:#ffffff!important;
+  background:#076f9b!important;
+}
+.st-key-session_expired_screen .st-key-session_expired_card .st-key-session_expired_login button[data-testid="stBaseButton-primary"]:focus-visible{
+  outline:3px solid #087b87!important;outline-offset:3px!important;
+}
 @media(max-width:600px){.st-key-session_expired_screen{padding:16px!important}.st-key-session_expired_card{padding:20px!important;border-radius:14px!important}}
 </style>
 """
