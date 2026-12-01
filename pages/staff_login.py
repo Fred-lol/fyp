@@ -44,4 +44,4 @@ with first:
 with second:
     st.link_button("Back to homepage", "/", use_container_width=True)
 
-st.info("Staff accounts are issued by authorised AquaLoad administration. Public staff registration is not available.")
+st.info("Are you an AquaLoad customer? Use [Customer Login](/customer_login) to order seafood and track your orders.")
