@@ -42,5 +42,5 @@ if __name__=='__main__':
     pred=np.column_stack([np.ones(20),(X[train:]-mean)/scale])@coef
     chosen=np.argmin(pred,axis=1)
     report=dict(training_scenarios=80,held_out_scenarios=20,seed_range=[0,99],model='multi-output ridge regression',target='relative rank of independently validated strategy results',held_out_mean_rank=float(Y[train:][np.arange(20),chosen].mean()),original_first_strategy_mean_rank=float(Y[train:,0].mean()),seconds=perf_counter()-started)
-    MODEL_PATH.write_text(json.dumps(dict(version=1,objective_version=7,features=FEATURES,strategies=ENHANCED_STRATEGIES,mean=mean.tolist(),scale=scale.tolist(),coefficients=coef.tolist(),training=report),indent=2)+'\n')
+    MODEL_PATH.write_text(json.dumps(dict(version=1,objective_version=8,features=FEATURES,strategies=ENHANCED_STRATEGIES,mean=mean.tolist(),scale=scale.tolist(),coefficients=coef.tolist(),training=report),indent=2)+'\n')
     print(json.dumps(report,indent=2))

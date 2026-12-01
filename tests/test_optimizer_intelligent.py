@@ -34,7 +34,7 @@ def test_multi_start_horizontal_search_solves_case_canonical_baseline_cannot():
     assert result["placements"][0]["placed_width"] == 70
     assert result["placements"][0]["placed_height"] == 30
     assert result["metrics"]["baseline_candidate_valid"] is False
-    # The v6 model was trained against a different score; v7 uses the
+    # The v6 model was trained against a different score; v8 uses the
     # deterministic strategy order until a matching model is trained.
     assert result["metrics"]["ml_inference_used"] is False
     assert "deterministic multi-start" in result["metrics"]["search_method"]

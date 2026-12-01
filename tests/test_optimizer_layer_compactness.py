@@ -76,6 +76,58 @@ def test_validated_fallback_prevents_gap_regression_when_new_greedy_starts_fail(
     assert result["metrics"]["internal_gap_volume_cm3"] <= 1500
 
 
+def test_repeated_large_boxes_form_compact_floor_foundation_with_mixed_upper_boxes():
+    lorry = dict(internal_length=320, internal_width=160,
+                 internal_height=140, max_weight=3000)
+    specs = [(100, 80, 42, 120, 4), (60, 50, 36, 60, 3),
+             (45, 35, 28, 25, 8), (30, 25, 22, 10, 10)]
+    boxes = []
+    for profile, (length, width, height, weight, count) in enumerate(specs, 1):
+        for _ in range(count):
+            boxes.append(dict(order_id=1, box_profile_id=profile,
+                              box_instance=len(boxes) + 1, length=length,
+                              width=width, height=height, loaded_weight=weight))
+    result = generate_plan(lorry, boxes)
+    assert result["success"], result["message"]
+    placements = result["placements"]
+    assert validate_plan(placements, lorry, sum(b["loaded_weight"] for b in boxes),
+                         expected_boxes=boxes)[0]
+    assert len(placements) == len(boxes)
+    large = [p for p in placements if p["box_profile_id"] == 1]
+    assert len(large) == 4 and all(p["z"] == 0 for p in large)
+    assert {p["x"] for p in large} == {120.0, 220.0}
+    assert {p["y"] for p in large} == {0.0, 80.0}
+    assert result["metrics"]["layer_clearance_area_cm2"] <= 3000
+
+
+def test_current_mixed_box_dimensions_reduce_enclosed_clearance_for_two_lorry_sizes():
+    """Regression for the unsaved preview's four real template dimensions.
+
+    Counts match two eligible orders, but the fixture is independent of the
+    live database and never modifies saved plans.
+    """
+    specs = [(100, 82, 48, 100, 4), (71.5, 43.5, 46.5, 75, 3),
+             (68, 38, 37.5, 50, 7), (43, 30, 33, 25, 11)]
+    boxes = []
+    for profile, (length, width, height, weight, count) in enumerate(specs, 1):
+        for _ in range(count):
+            boxes.append(dict(order_id=1, box_profile_id=profile,
+                              box_instance=len(boxes) + 1, length=length,
+                              width=width, height=height, loaded_weight=weight))
+    for length, width, height, max_weight, maximum_gap in (
+        (472.4, 192, 189, 2000, 10000),
+        (500, 210, 200, 3000, 20000),
+    ):
+        lorry = dict(internal_length=length, internal_width=width,
+                     internal_height=height, max_weight=max_weight)
+        result = generate_plan(lorry, boxes, use_ml=False)
+        assert result["success"], result["message"]
+        assert validate_plan(result["placements"], lorry,
+                             sum(b["loaded_weight"] for b in boxes),
+                             expected_boxes=boxes)[0]
+        assert result["metrics"]["internal_gap_volume_cm3"] < maximum_gap
+
+
 def test_h1_saved_plan_repack_reduces_clearance_and_stacking_safely():
     lorry, boxes, saved = _h1_case()
     assert validate_plan(saved, lorry, 440.0, expected_boxes=boxes)[0]

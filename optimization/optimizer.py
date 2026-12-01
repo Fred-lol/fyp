@@ -43,7 +43,7 @@ ENHANCED_STRATEGIES = (
     ("light_first", "depth_first"),
 )
 
-OPTIMIZER_VERSION = "adaptive-3d-contact-v7"
+OPTIMIZER_VERSION = "adaptive-layer-contact-v8"
 
 
 def _candidate_positions(placements, strategy):
@@ -176,6 +176,58 @@ def _pack_baseline_once(lorry, boxes, order_strategy, position_strategy):
     return placements
 
 
+def _foundation_starts(lorry, boxes):
+    """Try compact floor tilings of the largest identical foundation group.
+
+    Each start is a complete, physically sized placement of that group. The
+    remaining boxes are still free to rotate, fill gaps and stack safely.
+    """
+    ordered = _ordered_boxes(boxes, "footprint_first")
+    first = ordered[0]
+    group = [box for box in ordered if (
+        float(box["length"]),
+        float(box["width"]), float(box["height"]), float(box["loaded_weight"]),
+    ) == (
+        float(first["length"]), float(first["width"]),
+        float(first["height"]), float(first["loaded_weight"]),
+    )]
+    if len(group) < 2:
+        return []
+    starts = []
+    for dimensions in orientations(first["length"], first["width"], first["height"]):
+        length, width, _ = dimensions
+        columns = min(len(group), int((float(lorry["internal_width"]) + 1e-9) // width))
+        if columns < 1 or ((len(group) + columns - 1) // columns) * length > float(lorry["internal_length"]) + 1e-9:
+            continue
+        placed = [_make_placement(box, ((index // columns) * length,
+                                        (index % columns) * width, 0.0), dimensions)
+                  for index, box in enumerate(group)]
+        starts.append(placed)
+        second = next((box for box in ordered if box not in group), None)
+        if second is None:
+            continue
+        followers = [box for box in ordered if (
+            float(box["length"]), float(box["width"]),
+            float(box["height"]), float(box["loaded_weight"]),
+        ) == (
+            float(second["length"]), float(second["width"]),
+            float(second["height"]), float(second["loaded_weight"]),
+        )]
+        if len(followers) < 2:
+            continue
+        foundation_end = ((len(group) + columns - 1) // columns) * length
+        for follower_dims in orientations(second["length"], second["width"], second["height"]):
+            follow_length, follow_width, _ = follower_dims
+            follow_columns = min(len(followers), int((float(lorry["internal_width"]) + 1e-9) // follow_width))
+            if follow_columns < 1 or foundation_end + ((len(followers) + follow_columns - 1) // follow_columns) * follow_length > float(lorry["internal_length"]) + 1e-9:
+                continue
+            extra = [_make_placement(box, (foundation_end + (index // follow_columns) * follow_length,
+                                            (index % follow_columns) * follow_width, 0.0), follower_dims)
+                     for index, box in enumerate(followers)]
+            starts.append([*placed, *extra])
+    return starts
+
+
 def _contact_area(candidate, placements):
     """Approximate floor and face contact in square centimetres."""
     l, w, h = candidate["placed_length"], candidate["placed_width"], candidate["placed_height"]
@@ -253,10 +305,15 @@ def _legacy_fallback_score(candidate, placements, lorry, strategy, moments):
     return (round(z, 6), round(far_x, 6), round(x, 6), round(y, 6), -round(contact, 6))
 
 
-def _pack_enhanced_once(lorry, boxes, order_strategy, position_strategy, deadline, project_faces=True, placement_scorer=_placement_score):
+def _pack_enhanced_once(lorry, boxes, order_strategy, position_strategy, deadline, project_faces=True, placement_scorer=_placement_score, initial_placements=None):
     """Best-scored feasible placement for each box in one deterministic start."""
-    placements = []
+    # Every search start owns its coordinates: finalising one candidate
+    # mirrors x in place, so sharing seed dictionaries corrupts other starts.
+    placements = [dict(p) for p in (initial_placements or [])]
+    seeded = {(p["order_id"], p["box_profile_id"], p["box_instance"]) for p in placements}
     for box in _ordered_boxes(boxes, order_strategy):
+        if (int(box["order_id"]), int(box["box_profile_id"]), int(box["box_instance"])) in seeded:
+            continue
         if perf_counter() >= deadline:
             return None
         moments = {
@@ -324,7 +381,14 @@ def _compactness_score(placements, lorry):
         + 1.5 * isolated_ratio
         - 0.5 * contact_ratio
     )
-    return (internal_gaps(placements)["internal_gap_volume_cm3"],
+    gap_volume = internal_gaps(placements)["internal_gap_volume_cm3"]
+    mean_height = sum(float(p["placed_height"]) for p in placements) / len(placements)
+    # Compare cavities and open gaps in the same units. Treat a portion of
+    # each layer's open footprint as wasted volume at that layer's box height.
+    # This avoids preferring a scattered upper layer merely because its open
+    # clearance is connected to the outside and not an enclosed cavity.
+    combined_gap = gap_volume + 0.25 * clearance_area * mean_height
+    return (round(combined_gap, 6), gap_volume,
             round(compactness_cost, 9),
             round(clearance_area,6), isolated_count,
             -contact_area, round(far_x,6),
@@ -422,6 +486,31 @@ def generate_plan(lorry, boxes, *, time_limit_seconds=8.0, use_ml=True, refine=T
     timed_out = False
     from optimization.ml_ranker import rank_strategies
     strategies, ml_used = rank_strategies(lorry, boxes, ENHANCED_STRATEGIES) if use_ml else (ENHANCED_STRATEGIES, False)
+    for foundation in _foundation_starts(lorry, boxes):
+        if perf_counter() >= heuristic_deadline:
+            break
+        foundation_end = max(p["x"] + p["placed_length"] for p in foundation)
+        def foundation_score(candidate, placed, truck, strategy, moments):
+            ordinary = _placement_score(candidate, placed, truck, strategy, moments)[0]
+            beyond = max(0.0, candidate["x"] + candidate["placed_length"] - foundation_end)
+            # Filling a supported upper surface can be preferable to opening
+            # a scattered new floor section near the rear gate. Full support
+            # and cumulative stack capacity are checked before this score.
+            return (ordinary + 2.0*beyond/foundation_end - 0.5*(candidate["z"] > 0),
+                    candidate["x"], candidate["y"])
+        for scorer in (_placement_score, foundation_score):
+            if perf_counter() >= heuristic_deadline:
+                break
+            candidate = _pack_enhanced_once(
+                lorry, boxes, "footprint_first", "contact_first", heuristic_deadline,
+                placement_scorer=scorer, initial_placements=foundation,
+            )
+            if candidate:
+                _finalise_deep_loading_sequence(candidate, lorry)
+                if validate_plan(candidate, lorry, total_weight, expected_boxes=boxes)[0]:
+                    enhanced_count += 1
+                    candidates.append((_compactness_score(candidate, lorry), "enhanced-foundation",
+                                       "footprint-first", "contact-first", candidate))
     for order_strategy, position_strategy in strategies:
         if perf_counter() >= heuristic_deadline:
             timed_out = True
@@ -501,7 +590,12 @@ def generate_plan(lorry, boxes, *, time_limit_seconds=8.0, use_ml=True, refine=T
             reason = "No complete safe arrangement was found within the bounded search. Choose a larger lorry or split the orders. This search does not prove that every possible arrangement is impossible."
         return _failure(reason)
 
-    score, method, order_strategy, position_strategy, placements = min(candidates, key=lambda item: item[0])
+    # Open-layer compactness matters, but must not buy an arbitrarily large
+    # enclosed cavity. Compare only candidates close to the best cavity result.
+    minimum_cavity = min(item[0][1] for item in candidates)
+    allowed_cavity = minimum_cavity + max(1500.0, 0.25 * minimum_cavity)
+    eligible = [item for item in candidates if item[0][1] <= allowed_cavity + 1e-7]
+    score, method, order_strategy, position_strategy, placements = min(eligible, key=lambda item: item[0])
     refinement_stats = {"refinement_trials": 0, "refinement_moves": 0}
     initial_score = score
     if refine and perf_counter() < deadline:
