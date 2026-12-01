@@ -112,23 +112,30 @@ def test_favorite_persists_and_add_to_cart_returns_to_catalogue(catalogue_app):
     app.button(key="detail_add_to_cart").click().run()
     assert not app.exception
     assert app.session_state.get("selected_seafood_id") is None
-    assert app.session_state["cart"] == {31: 0.5}
+    assert app.session_state["cart"] == {31: 50.0}
     assert app.session_state["logged_in"] is True
 
 
 def test_detail_quantity_starts_from_saved_cart_quantity_and_updates_subtotal(catalogue_app):
     app, _ = catalogue_app
+    # Existing cart quantities survive initialization, but old quantities
+    # below the new wholesale minimum cannot be resubmitted.
     app.session_state["cart"] = {31: 7.5}
     app.run()
     app.button(key="view_details_31").click().run()
 
     quantity = next(item for item in app.number_input if item.key == "cart_quantity_31")
     assert quantity.value == 7.5
-    quantity.set_value(8.5).run()
-    assert app.session_state["cart"][31] == 7.5
-    next(item for item in app.number_input if item.key == "cart_quantity_31").set_value(9.0).run()
     app.button(key="detail_add_to_cart").click().run()
-    assert app.session_state["cart"][31] == 9.0
+    assert app.session_state["cart"][31] == 7.5
+    assert "Minimum order" in app.session_state["detail_quantity_error"]
+
+    quantity = next(item for item in app.number_input if item.key == "cart_quantity_31")
+    quantity.set_value(50.5).run()
+    assert app.session_state["cart"][31] == 7.5
+    assert "detail_quantity_error" not in app.session_state
+    app.button(key="detail_add_to_cart").click().run()
+    assert app.session_state["cart"][31] == 50.5
     assert not app.exception
 
 
@@ -142,6 +149,26 @@ def test_invalid_cart_quantity_is_kept_and_reported_inline(catalogue_app):
     assert app.session_state["cart"] == {}
     assert app.session_state["cart_quantity_31"] == 0.25
     assert "0.5 kg increments" in app.session_state["detail_quantity_error"]
+    assert not app.exception
+
+
+def test_catalogue_explains_and_blocks_stock_below_wholesale_minimum(catalogue_app, monkeypatch):
+    import services.order_service as orders
+    import services.product_service as products
+
+    understocked = {**PRODUCT, "stock_quantity": 49.5}
+    monkeypatch.setattr(orders, "list_products", lambda *args: [dict(understocked)])
+    monkeypatch.setattr(products, "get_product", lambda product_id: dict(understocked))
+    app, _ = catalogue_app
+    app.run()
+
+    assert any("Insufficient stock to meet the minimum order quantity of 50 kg." in element.value
+               for element in app.html)
+    app.button(key="view_details_31").click().run()
+    assert any("Insufficient stock to meet the minimum order quantity of 50 kg." in element.value
+               for element in app.error)
+    assert not any(button.key == "detail_add_to_cart" for button in app.button)
+    assert app.session_state["cart"] == {}
     assert not app.exception
 
 

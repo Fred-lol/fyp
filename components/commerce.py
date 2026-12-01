@@ -6,7 +6,7 @@ import streamlit as st
 from components.display import display_optional
 from components.seafood_images import seafood_card_image
 from constants import LOW_STOCK_THRESHOLD
-from services.quantity_service import MIN_ORDER_QUANTITY_KG
+from services.quantity_service import MIN_ORDER_QUANTITY_KG, MIN_ORDER_QUANTITY_LABEL, ORDER_QUANTITY_STEP_KG
 
 
 COMMERCE_CSS = """
@@ -66,7 +66,11 @@ def product_card(product, project_dir, on_open, *, is_favorite=False, on_favorit
         st.html(f'<div class="aq-product-name">{name}</div>')
         st.html(f'<div class="aq-product-pricing"><strong>RM {float(product.get("unit_price") or 0):,.2f}</strong><small>/ {unit}</small></div>')
         stock_class = " aq-low" if low else ""
-        stock_text = "Low stock" if low else "In stock"
+        stock_text = (
+            "Insufficient stock to meet the minimum order quantity of 50 kg."
+            if stock < float(MIN_ORDER_QUANTITY_KG)
+            else "Low stock" if low else "In stock"
+        )
         st.html(f'<div class="aq-product-stock{stock_class}">{stock_text} &middot; {stock:g} {unit} available</div>')
         st.button(
             "View Details",
@@ -77,7 +81,7 @@ def product_card(product, project_dir, on_open, *, is_favorite=False, on_favorit
         )
 
 
-def product_details(product, project_dir, on_add, *, is_favorite=False, on_favorite=None):
+def product_details(product, project_dir, on_add, *, on_quantity_change=None, is_favorite=False, on_favorite=None):
     """Render full product information while staying on the authenticated route."""
     stock = float(product.get("stock_quantity") or 0)
     unit = escape(product.get("unit") or "kg")
@@ -111,18 +115,21 @@ def product_details(product, project_dir, on_add, *, is_favorite=False, on_favor
             f'<p class="aq-detail-description">{escape(str(display_optional(product.get("description"))))}</p>'
             f'<div class="aq-detail-price">RM {price:,.2f} / {unit}</div>'
             f'<div class="aq-detail-stock">{stock:g} {unit} available</div>'
-            f'<p>Minimum order: {MIN_ORDER_QUANTITY_KG:g} {unit}</p>'
+            f'<p>Minimum order: {MIN_ORDER_QUANTITY_LABEL} {unit}</p>'
         )
+        if stock < float(MIN_ORDER_QUANTITY_KG):
+            st.error(f"Insufficient stock to meet the minimum order quantity of {MIN_ORDER_QUANTITY_LABEL} kg.")
         quantity = st.number_input(
             f"Quantity ({unit})",
-            # Keep zero available in the widget so invalid entries can be
-            # retained and reported inline; Add to Cart enforces the 0.5 kg rule.
+            # Keep zero available so invalid values can be reported inline;
+            # the shared quantity validator enforces the wholesale minimum.
             min_value=0.0,
             max_value=max(stock, cart_quantity),
-            step=float(MIN_ORDER_QUANTITY_KG),
+            step=float(ORDER_QUANTITY_STEP_KG),
             format="%.1f",
             key=quantity_key,
-            on_change=lambda: st.session_state.pop("detail_quantity_error", None),
+            on_change=on_quantity_change,
+            args=(product_id,),
         )
         if error := st.session_state.get("detail_quantity_error"):
             st.error(error)
@@ -135,4 +142,5 @@ def product_details(product, project_dir, on_add, *, is_favorite=False, on_favor
             args=(product_id, product["product_name"]),
             key="detail_add_to_cart",
             use_container_width=True,
+            disabled=stock < float(MIN_ORDER_QUANTITY_KG),
         )

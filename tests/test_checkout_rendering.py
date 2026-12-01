@@ -31,8 +31,8 @@ def test_checkout_ui_validation_and_single_summary(monkeypatch, method):
     monkeypatch.setattr(st,'switch_page',lambda page:calls['navigation'].append(page))
     app=AppTest.from_file(Path('pages/payment.py').resolve())
     app.session_state['user_id']=1
-    app.session_state['checkout_cart']=[(1,10)]
-    app.session_state['cart']={1:10}
+    app.session_state['checkout_cart']=[(1,50)]
+    app.session_state['cart']={1:50}
     app.run()
     assert not app.exception
     def press():
@@ -101,13 +101,13 @@ def test_checkout_uses_current_cart_instead_of_stale_checkout_copy(monkeypatch):
     monkeypatch.setattr(st,'switch_page',lambda page:None)
     app=AppTest.from_file(Path('pages/payment.py').resolve())
     app.session_state['user_id']=1
-    app.session_state['cart']={1:1.5}
-    app.session_state['checkout_cart']=[(1,10.0)]
+    app.session_state['cart']={1:50.5}
+    app.session_state['checkout_cart']=[(1,50.0)]
     app.run()
 
     assert not app.exception
-    assert app.session_state['checkout_cart']==[(1,1.5)]
-    assert app.session_state['checkout_snapshot']['items'][0]['quantity']==1.5
-    assert app.session_state['checkout_snapshot']['items'][0]['line_total']==30.0
-    assert app.session_state['checkout_snapshot']['total_amount']==30.0
-    assert queried==[[(1,1.5)]]
+    assert app.session_state['checkout_cart']==[(1,50.5)]
+    assert app.session_state['checkout_snapshot']['items'][0]['quantity']==50.5
+    assert app.session_state['checkout_snapshot']['items'][0]['line_total']==1010.0
+    assert app.session_state['checkout_snapshot']['total_amount']==1010.0
+    assert queried==[[(1,50.5)]]

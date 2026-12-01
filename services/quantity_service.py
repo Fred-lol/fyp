@@ -7,8 +7,12 @@ from constants import MIN_WHOLESALE_ORDER_KG, SEAFOOD_ORDER_STEP_KG
 
 
 MIN_ORDER_QUANTITY_KG = Decimal(str(MIN_WHOLESALE_ORDER_KG))
+MIN_ORDER_QUANTITY_LABEL = format(MIN_ORDER_QUANTITY_KG.normalize(), "f")
 ORDER_QUANTITY_STEP_KG = Decimal(str(SEAFOOD_ORDER_STEP_KG))
-ORDER_QUANTITY_ERROR = "Enter at least 0.5 kg in 0.5 kg increments."
+ORDER_QUANTITY_ERROR = f"Minimum order is {MIN_ORDER_QUANTITY_LABEL} kg. Quantities must be in 0.5 kg increments."
+INSUFFICIENT_MINIMUM_STOCK_ERROR = (
+    f"Insufficient stock to meet the minimum order quantity of {MIN_ORDER_QUANTITY_LABEL} kg."
+)
 
 
 def normalize_order_quantity(value, *, allow_zero=False):
@@ -42,9 +46,6 @@ def valid_order_quantity(value, *, allow_zero=False):
 
 def validate_quantity_for_stock(value, stock_quantity, availability_status="Available", product_name="seafood"):
     """Validate a customer quantity against the latest rendered stock row."""
-    quantity = normalize_order_quantity(value)
-    if quantity is None:
-        return None, ORDER_QUANTITY_ERROR
     if availability_status != "Available":
         return None, f"{product_name} is no longer available."
     try:
@@ -53,6 +54,11 @@ def validate_quantity_for_stock(value, stock_quantity, availability_status="Avai
         return None, "Live stock could not be confirmed. Please refresh and try again."
     if not stock.is_finite() or stock < 0:
         return None, "Live stock could not be confirmed. Please refresh and try again."
+    if stock < MIN_ORDER_QUANTITY_KG:
+        return None, INSUFFICIENT_MINIMUM_STOCK_ERROR
+    quantity = normalize_order_quantity(value)
+    if quantity is None:
+        return None, ORDER_QUANTITY_ERROR
     if Decimal(str(quantity)) > stock:
         return None, f"Only {stock:g} kg of {product_name} remains. Reduce the quantity."
     return quantity, None

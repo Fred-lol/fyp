@@ -18,6 +18,8 @@ from services.payment_service import (MALAYSIAN_BANKS, MALAYSIAN_EWALLETS, PAYME
 from services.collection_point_service import list_collection_points
 from services.auth_service import get_user
 from services.quantity_service import (
+    MIN_ORDER_QUANTITY_KG,
+    INSUFFICIENT_MINIMUM_STOCK_ERROR,
     ORDER_QUANTITY_ERROR,
     valid_order_quantity,
 )
@@ -226,10 +228,12 @@ if not summary['items'] or len(summary['items']) != len(cart):
     st.stop()
 cart_issues = []
 for line in summary["items"]:
-    if not valid_order_quantity(line["quantity"]):
-        cart_issues.append(f"{line['product_name']}: {ORDER_QUANTITY_ERROR}")
-    elif line["availability_status"] != "Available":
+    if line["availability_status"] != "Available":
         cart_issues.append(f"{line['product_name']} is no longer available.")
+    elif line["stock_quantity"] < float(MIN_ORDER_QUANTITY_KG):
+        cart_issues.append(f"{line['product_name']}: {INSUFFICIENT_MINIMUM_STOCK_ERROR}")
+    elif not valid_order_quantity(line["quantity"]):
+        cart_issues.append(f"{line['product_name']}: {ORDER_QUANTITY_ERROR}")
     elif line["quantity"] > line["stock_quantity"] + 1e-9:
         cart_issues.append(f"Only {line['stock_quantity']:g} kg of {line['product_name']} remains.")
 if cart_issues:

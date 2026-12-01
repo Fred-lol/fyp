@@ -18,6 +18,7 @@ from services.order_service import (
 )
 from services.payment_service import payment_status_label
 from constants import EDITABLE_ORDER_STATUSES,CANCELLABLE_ORDER_STATUSES
+from services.quantity_service import MIN_ORDER_QUANTITY_LABEL, ORDER_QUANTITY_STEP_KG
 bootstrap_app()
 
 
@@ -77,9 +78,12 @@ for o in orders:
                     f"{item['product_name']} ({item['unit']})",
                     min_value=0.0,
                     value=float(item['quantity']),
-                    step=0.5,
+                    step=float(ORDER_QUANTITY_STEP_KG),
                     format="%.1f",
                     key=f"edit_{o['order_id']}_{item['order_item_id']}",
+                )
+                st.caption(
+                    f"Minimum order: {MIN_ORDER_QUANTITY_LABEL} kg · Set to 0 to remove this item."
                 )
             else:
                 st.write(f"- {item['product_name']}: {item['quantity']:g} {item['unit']}")

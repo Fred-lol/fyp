@@ -20,6 +20,8 @@ from services.collection_point_service import (
 )
 from services.box_service import list_box_inventory
 from services.quantity_service import (
+    MIN_ORDER_QUANTITY_KG,
+    INSUFFICIENT_MINIMUM_STOCK_ERROR,
     ORDER_QUANTITY_ERROR,
     normalize_order_quantity,
 )
@@ -118,6 +120,8 @@ def place_order(customer_id, items, collection_point_id=None, *, _connection=Non
             if not seafood or seafood["availability_status"] != "Available":
                 return False, "One of the selected seafood items is no longer available.", None
             stock = float(seafood["stock_quantity"] or 0)
+            if stock < float(MIN_ORDER_QUANTITY_KG):
+                return False, INSUFFICIENT_MINIMUM_STOCK_ERROR, None
             if qty > stock + 1e-9:
                 return False, f"Only {stock:g} {seafood['unit']} of {seafood['product_name']} is currently available.", None
 
