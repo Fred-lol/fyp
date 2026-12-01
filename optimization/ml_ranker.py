@@ -16,7 +16,7 @@ def features(lorry, boxes):
 @lru_cache(maxsize=1)
 def load_model():
     data=json.loads(MODEL_PATH.read_text(encoding="utf-8"))
-    if data["version"] != 1 or data["features"] != FEATURES:
+    if data["version"] != 1 or data.get("objective_version") != 7 or data["features"] != FEATURES:
         raise ValueError("Incompatible strategy model")
     return data
 

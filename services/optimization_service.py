@@ -6,7 +6,7 @@ from psycopg.errors import DeadlockDetected
 
 from database.db import db_session
 from services.lorry_service import get_lorry
-from optimization.optimizer import generate_plan
+from optimization.optimizer import OPTIMIZER_VERSION, generate_plan
 from optimization.validation import validate_plan
 from optimization.constraints import loading_sequence_key
 from optimization.constraints import orientations
@@ -338,6 +338,8 @@ def optimization_preview_is_current(result):
     """Check that an unsaved preview still matches live orders and geometry."""
     if not result or not result.get("success") or not result.get("input_fingerprint"):
         return False, "This preview is outdated. Generate a fresh loading plan before reviewing it."
+    if result.get("metrics", {}).get("optimizer_version") != OPTIMIZER_VERSION:
+        return False, "The optimizer has changed. Generate a fresh loading plan before reviewing it."
     order_ids = [int(value) for value in result.get("order_ids", [])]
     if not order_ids or len(order_ids) != len(set(order_ids)):
         return False, "The selected order list changed. Generate a fresh loading plan."

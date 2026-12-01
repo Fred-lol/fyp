@@ -43,6 +43,8 @@ ENHANCED_STRATEGIES = (
     ("light_first", "depth_first"),
 )
 
+OPTIMIZER_VERSION = "adaptive-3d-contact-v7"
+
 
 def _candidate_positions(placements, strategy):
     candidates = {(0.0, 0.0, 0.0)}
@@ -59,22 +61,31 @@ def _candidate_positions(placements, strategy):
     return sorted(candidates, key=lambda point: (point[2], point[1], point[0]))
 
 
-def _floor_contact_positions(placements, lorry, dimensions):
-    """Project face alignments onto the floor, including opposite face fits.
-
-    The old three-corner generator cannot see cavities whose x and y edges
-    come from different boxes, or positions aligned to a far face.
-    """
-    length, width, _ = dimensions
+def _surface_contact_positions(placements, lorry, dimensions):
+    """Project face alignments on the floor and every supported box top."""
+    length, width, height = dimensions
     xs, ys = {0.0}, {0.0}
+    zs = {0.0}
     for p in placements:
         for face in (p["x"], p["x"] + p["placed_length"]):
             xs.update((face, face-length))
         for face in (p["y"], p["y"] + p["placed_width"]):
             ys.update((face, face-width))
+        zs.add(p["z"] + p["placed_height"])
     xs = sorted(x for x in xs if 0 <= x <= float(lorry["internal_length"])-length+1e-9)
     ys = sorted(y for y in ys if 0 <= y <= float(lorry["internal_width"])-width+1e-9)
-    return ((x,y,0.0) for x in xs for y in ys)
+    zs = sorted(z for z in zs if 0 <= z <= float(lorry["internal_height"])-height+1e-9)
+    return (
+        (x, y, z) for z in zs for x in xs for y in ys
+        if z <= 1e-9 or any(
+            abs(z - (p["z"] + p["placed_height"])) <= 1e-9
+            and x < p["x"] + p["placed_length"] - 1e-9
+            and p["x"] < x + length - 1e-9
+            and y < p["y"] + p["placed_width"] - 1e-9
+            and p["y"] < y + width - 1e-9
+            for p in placements
+        )
+    )
 
 
 def gap_measurements(placements, lorry):
@@ -186,7 +197,7 @@ def _contact_area(candidate, placements):
 
 
 def _placement_score(candidate, placements, lorry, strategy, moments):
-    """Adaptive lexicographic score: floor-first, compact, balanced, supported."""
+    """Compare legal floor and stacked placements by compactness and contact."""
     x, y, z = candidate["x"], candidate["y"], candidate["z"]
     length, width, height = candidate["placed_length"], candidate["placed_width"], candidate["placed_height"]
     far_x = max(moments["far_x"], x + length)
@@ -205,16 +216,44 @@ def _placement_score(candidate, placements, lorry, strategy, moments):
         tie_breaker = (abs(center_y - float(lorry["internal_width"]) / 2), x + y)
     else:
         tie_breaker = (y, x)
-    if strategy == "row_first":
-        # Fill the current floor band across its width before opening a
-        # new depth band. Raised candidates are considered only after floors.
-        return (round(z, 6), round(far_x, 6), round(x, 6), round(y, 6), -round(contact, 6), round(envelope, 6), round(balance, 6))
-    if strategy == "section_first":
-        return (round(far_x, 6), round(x, 6), round(z, 6), round(envelope, 6), -round(contact, 6), round(balance, 6))
-    return (round(z, 6), round(envelope, 6), round(balance, 6), -round(contact, 6), *tie_breaker)
+    depth = far_x / float(lorry["internal_length"])
+    envelope_ratio = envelope / volume(lorry["internal_length"], lorry["internal_width"], lorry["internal_height"])
+    contact_ratio = contact / max(2 * (length*width + length*height + width*height), 1e-9)
+    balance_ratio = balance / (float(lorry["internal_length"]) + float(lorry["internal_width"]))
+    # Different finite weights explore different floor/stack tradeoffs.
+    if strategy == "depth_first":
+        cost = 1.6*depth + 0.6*envelope_ratio + 0.3*balance_ratio - 0.45*contact_ratio + 0.7*z/float(lorry["internal_height"])
+    elif strategy == "floor_conservative":
+        cost = depth + envelope_ratio + 0.3*balance_ratio - 0.8*contact_ratio + 2.0*z/float(lorry["internal_height"])
+    elif strategy == "row_first":
+        cost = 1.6*depth + 0.6*envelope_ratio + 0.3*balance_ratio - 0.45*contact_ratio
+    elif strategy == "contact_first":
+        cost = depth + envelope_ratio + 0.3*balance_ratio - 1.4*contact_ratio
+    elif strategy == "section_first":
+        cost = 1.25*depth + envelope_ratio + 0.3*balance_ratio - contact_ratio
+    else:
+        cost = depth + envelope_ratio + 0.3*balance_ratio - 0.8*contact_ratio
+    return (round(cost, 9), round(far_x, 6), -round(contact, 6), *tie_breaker)
 
 
-def _pack_enhanced_once(lorry, boxes, order_strategy, position_strategy, deadline, project_faces=True):
+def _legacy_fallback_score(candidate, placements, lorry, strategy, moments):
+    """Retain the old greedy ordering only when the new starts cannot complete."""
+    x, y, z = candidate["x"], candidate["y"], candidate["z"]
+    far_x = max(moments["far_x"], x + candidate["placed_length"])
+    far_y = max(moments["far_y"], y + candidate["placed_width"])
+    far_z = max(moments["far_z"], z + candidate["placed_height"])
+    envelope = far_x * far_y * far_z
+    contact = _contact_area(candidate, placements)
+    if strategy == "depth_first":
+        weight = moments["weight"] + float(candidate["loaded_weight"])
+        center_x = (moments["x_moment"] + (x + candidate["placed_length"]/2)*candidate["loaded_weight"])/weight
+        center_y = (moments["y_moment"] + (y + candidate["placed_width"]/2)*candidate["loaded_weight"])/weight
+        balance = abs(center_x - float(lorry["internal_length"])/2) + abs(center_y - float(lorry["internal_width"])/2)
+        return (round(z, 6), round(envelope, 6), round(balance, 6), -round(contact, 6), y, x)
+    return (round(z, 6), round(far_x, 6), round(x, 6), round(y, 6), -round(contact, 6))
+
+
+def _pack_enhanced_once(lorry, boxes, order_strategy, position_strategy, deadline, project_faces=True, placement_scorer=_placement_score):
     """Best-scored feasible placement for each box in one deterministic start."""
     placements = []
     for box in _ordered_boxes(boxes, order_strategy):
@@ -233,7 +272,11 @@ def _pack_enhanced_once(lorry, boxes, order_strategy, position_strategy, deadlin
         for dimensions in orientations(box["length"], box["width"], box["height"]):
             positions = set(_candidate_positions(placements, position_strategy))
             if project_faces:
-                positions.update(_floor_contact_positions(placements, lorry, dimensions))
+                projected = _surface_contact_positions(placements, lorry, dimensions)
+                if placement_scorer is _legacy_fallback_score:
+                    positions.update(point for point in projected if point[2] == 0.0)
+                else:
+                    positions.update(projected)
             for position in sorted(positions, key=lambda v:(v[2],v[0],v[1])):
                 if perf_counter() >= deadline:
                     return None
@@ -242,7 +285,7 @@ def _pack_enhanced_once(lorry, boxes, order_strategy, position_strategy, deadlin
                         and not any(boxes_overlap(candidate, existing) for existing in placements)
                         and fully_supported(candidate, placements)
                         and stack_loads_valid([*placements, candidate])):
-                    score = _placement_score(candidate, placements, lorry, position_strategy, moments)
+                    score = placement_scorer(candidate, placements, lorry, position_strategy, moments)
                     if best_score is None or score < best_score:
                         best, best_score = candidate, score
         if best is None:
@@ -259,15 +302,11 @@ def _compactness_score(placements, lorry):
     balance = abs(center_x - float(lorry["internal_length"]) / 2) + abs(center_y - float(lorry["internal_width"]) / 2)
     # Completely enclosed cavities and open clearance inside each occupied
     # layer are separate measurements. The normalized secondary cost balances
-    # tighter layers against occupied depth, contact, isolation and stacking;
+    # tighter layers against occupied depth, contact and isolation;
     # a single lexicographic metric caused the beam search to over-optimize one
     # dimension (for example, narrow depth while scattering boxes across width).
-    raised_volume = sum(volume(p["placed_length"], p["placed_width"], p["placed_height"])
-                        for p in placements if float(p["z"]) > 1e-7)
     total_footprint = sum(float(p["placed_length"]) * float(p["placed_width"])
                           for p in placements)
-    total_volume = sum(volume(p["placed_length"], p["placed_width"], p["placed_height"])
-                       for p in placements)
     vertical_surface_area = sum(
         2 * float(p["placed_height"]) * (float(p["placed_length"]) + float(p["placed_width"]))
         for p in placements
@@ -279,18 +318,16 @@ def _compactness_score(placements, lorry):
     isolated_ratio = isolated_count / max(len(placements), 1)
     contact_ratio = min(1.0, 2 * contact_area / max(vertical_surface_area, 1e-9))
     depth_ratio = far_x / max(float(lorry["internal_length"]), 1e-9)
-    raised_ratio = raised_volume / max(total_volume, 1e-9)
     compactness_cost = (
         3.0 * clearance_ratio
         + depth_ratio
         + 1.5 * isolated_ratio
         - 0.5 * contact_ratio
-        + 2.0 * raised_ratio
     )
     return (internal_gaps(placements)["internal_gap_volume_cm3"],
-            round(raised_volume,6), round(compactness_cost, 9),
-            round(layer_clearance_area(placements),6), isolated_box_count(placements),
-            round(far_x,6), -lateral_contact(placements),
+            round(compactness_cost, 9),
+            round(clearance_area,6), isolated_count,
+            -contact_area, round(far_x,6),
             round(far_x*far_y,6), round(far_z,6), round(balance,6))
 
 
@@ -377,21 +414,9 @@ def generate_plan(lorry, boxes, *, time_limit_seconds=8.0, use_ml=True, refine=T
     baseline_placements = None
     baseline_score = None
     baseline_attempts = 0
-    for order_strategy, position_strategy in BASELINE_STRATEGIES:
-        baseline_attempts += 1
-        candidate = _pack_baseline_once(lorry, boxes, order_strategy, position_strategy)
-        if candidate:
-            _finalise_deep_loading_sequence(candidate, lorry)
-            valid, _ = validate_plan(candidate, lorry, total_weight, expected_boxes=boxes)
-            if valid:
-                baseline_placements = candidate
-                baseline_score = _compactness_score(candidate, lorry)
-                candidates.append((baseline_score, "baseline", order_strategy, position_strategy, candidate))
-                break
-
     search_budget = min(max(float(time_limit_seconds), 0.0), 8.0)
     deadline = started + search_budget
-    heuristic_deadline = deadline - min(2.5, search_budget * 0.4) if refine else deadline
+    heuristic_deadline = deadline - min(1.5, search_budget * 0.25) if refine else deadline
     enhanced_count = 0
     enhanced_attempts = 0
     timed_out = False
@@ -402,11 +427,6 @@ def generate_plan(lorry, boxes, *, time_limit_seconds=8.0, use_ml=True, refine=T
             timed_out = True
             break
         enhanced_attempts += 1
-        legacy = _pack_enhanced_once(lorry, boxes, order_strategy, position_strategy, heuristic_deadline, project_faces=False)
-        if legacy:
-            _finalise_deep_loading_sequence(legacy, lorry)
-            if validate_plan(legacy, lorry, total_weight, expected_boxes=boxes)[0]:
-                candidates.append((_compactness_score(legacy, lorry), "legacy-search", order_strategy, position_strategy, legacy))
         candidate = _pack_enhanced_once(lorry, boxes, order_strategy, position_strategy, heuristic_deadline)
         if candidate is None:
             timed_out = perf_counter() >= heuristic_deadline
@@ -425,6 +445,45 @@ def generate_plan(lorry, boxes, *, time_limit_seconds=8.0, use_ml=True, refine=T
                 p["sequence_number"] = number
             if validate_plan(mirrored, lorry, total_weight, expected_boxes=boxes)[0]:
                 candidates.append((_compactness_score(mirrored, lorry), "enhanced", order_strategy, position_strategy, mirrored))
+
+    # A finite floor bias supplies a distinct complete candidate when the
+    # contact-focused starts stack themselves into a dead end.
+    if not enhanced_count and perf_counter() < heuristic_deadline:
+        for order_strategy in ("footprint_first", "largest_first"):
+            candidate = _pack_enhanced_once(lorry, boxes, order_strategy, "floor_conservative", heuristic_deadline)
+            if candidate:
+                _finalise_deep_loading_sequence(candidate, lorry)
+                if validate_plan(candidate, lorry, total_weight, expected_boxes=boxes)[0]:
+                    enhanced_count += 1
+                    candidates.append((_compactness_score(candidate, lorry), "enhanced", order_strategy, "floor_conservative", candidate))
+
+    # The original pass is cheap and remains a validated fallback/comparator,
+    # but never consumes the enhanced search's reserved time up front.
+    for order_strategy, position_strategy in BASELINE_STRATEGIES:
+        baseline_attempts += 1
+        candidate = _pack_baseline_once(lorry, boxes, order_strategy, position_strategy)
+        if candidate:
+            _finalise_deep_loading_sequence(candidate, lorry)
+            if validate_plan(candidate, lorry, total_weight, expected_boxes=boxes)[0]:
+                baseline_placements = candidate
+                baseline_score = _compactness_score(candidate, lorry)
+                candidates.append((baseline_score, "baseline", order_strategy, position_strategy, candidate))
+                break
+
+    if not enhanced_count and perf_counter() < deadline:
+        # A historical greedy pass is a comparison/fallback candidate only.
+        # It never displaces an enhanced result with a better v7 score.
+        for ordering in ("footprint_first", "largest_first"):
+            if perf_counter() >= deadline:
+                break
+            candidate = _pack_enhanced_once(
+                lorry, boxes, ordering, "depth_first", deadline,
+                placement_scorer=_legacy_fallback_score,
+            )
+            if candidate:
+                _finalise_deep_loading_sequence(candidate, lorry)
+                if validate_plan(candidate, lorry, total_weight, expected_boxes=boxes)[0]:
+                    candidates.append((_compactness_score(candidate, lorry), "validated-legacy-fallback", ordering, "depth_first", candidate))
 
     backtracking_stats = {"backtracking_nodes": 0, "backtracking_complete": 0}
     if refine and perf_counter() < deadline:
@@ -449,10 +508,7 @@ def generate_plan(lorry, boxes, *, time_limit_seconds=8.0, use_ml=True, refine=T
         from optimization.refinement import refine_plan
         refined, refinement_stats = refine_plan(
             placements, lorry, boxes, _compactness_score, min(deadline, perf_counter()+2.0),
-            protected_metrics=lambda p,l: (
-                internal_gaps(p)["internal_gap_volume_cm3"],
-                float(l["internal_length"])-max(item["x"]+item["placed_length"] for item in p),
-            ),
+            protected_metrics=lambda p,l: (internal_gaps(p)["internal_gap_volume_cm3"],),
         )
         refined_score = _compactness_score(refined, lorry)
         if refined_score < score:
@@ -469,7 +525,8 @@ def generate_plan(lorry, boxes, *, time_limit_seconds=8.0, use_ml=True, refine=T
     elapsed = perf_counter() - started
     cavity_metrics = internal_gaps(placements, include_regions=True)
     logging.getLogger(__name__).info(
-        "optimizer=adaptive-balanced-clearance-v6 ml_inference=%s selected=%s/%s/%s seconds=%.4f internal_gap_cm3=%s layer_clearance_cm2=%s isolated=%s",
+        "optimizer=%s ml_inference=%s selected=%s/%s/%s seconds=%.4f internal_gap_cm3=%s layer_clearance_cm2=%s isolated=%s",
+        OPTIMIZER_VERSION,
         ml_used, method, order_strategy, position_strategy, elapsed,
         cavity_metrics["internal_gap_volume_cm3"], layer_clearance_area(placements),
         isolated_box_count(placements),
@@ -498,7 +555,7 @@ def generate_plan(lorry, boxes, *, time_limit_seconds=8.0, use_ml=True, refine=T
             "isolated_box_count": isolated_box_count(placements),
             "pre_refinement_score": initial_score,
             "stacked_box_count": sum(p["z"] > 1e-7 for p in placements),
-            "optimizer_version": "adaptive-balanced-clearance-v6",
+            "optimizer_version": OPTIMIZER_VERSION,
             "total_boxes": len(placements),
             "lorry_volume": lorry_volume,
             "used_volume": used_volume,

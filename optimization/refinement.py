@@ -55,7 +55,7 @@ def refine_plan(placements, lorry, boxes, score, deadline, protected_metrics):
                                     continue
                                 trial=_sequence([*others,pa,pb])
                                 trial_score=score(trial,lorry)
-                                if trial_score>=best_score or trial_score[:5]>=current_score[:5] or any(v>limit+1e-7 for v,limit in zip(protected_metrics(trial,lorry),limits)):
+                                if trial_score>=best_score or any(v>limit+1e-7 for v,limit in zip(protected_metrics(trial,lorry),limits)):
                                     continue
                                 stats["refinement_trials"]+=1
                                 if validate_plan(trial,lorry,total,expected_boxes=boxes)[0]:
@@ -96,7 +96,7 @@ def refine_plan(placements, lorry, boxes, score, deadline, protected_metrics):
                             trial_score=score(trial,lorry)
                             if any(value > limit + 1e-7 for value, limit in zip(protected_metrics(trial, lorry), limits)):
                                 continue
-                            if trial_score >= best_score or trial_score[:5] >= current_score[:5]:
+                            if trial_score >= best_score:
                                 continue
                             stats["refinement_trials"] += 1
                             if validate_plan(trial,lorry,total,expected_boxes=boxes)[0]:

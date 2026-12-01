@@ -1,6 +1,6 @@
 from optimization.cavities import isolated_box_count, layer_clearance_area
 from optimization.constraints import loading_sequence_key
-from optimization.optimizer import _compactness_score, _make_placement, generate_plan
+from optimization.optimizer import _compactness_score, _make_placement, _surface_contact_positions, generate_plan
 from optimization.validation import validate_plan
 
 
@@ -53,6 +53,29 @@ def test_layer_clearance_and_isolated_boxes_measure_open_gaps():
     assert isolated_box_count([a, b]) == 2
 
 
+def test_extreme_points_cover_floor_and_supported_upper_surface():
+    lorry = dict(internal_length=100, internal_width=100, internal_height=100)
+    base = dict(x=0.0, y=0.0, z=0.0, placed_length=40.0,
+                placed_width=40.0, placed_height=30.0)
+    points = set(_surface_contact_positions([base], lorry, (20.0, 20.0, 20.0)))
+    assert (0.0, 0.0, 0.0) in points
+    assert (0.0, 0.0, 30.0) in points
+    assert (40.0, 0.0, 0.0) in points
+    assert (40.0, 0.0, 30.0) not in points
+
+
+def test_validated_fallback_prevents_gap_regression_when_new_greedy_starts_fail():
+    from scripts.train_strategy_model import scenario
+    lorry, boxes = scenario(15)
+    result = generate_plan(lorry, boxes, time_limit_seconds=8)
+    assert result["success"]
+    assert validate_plan(result["placements"], lorry,
+                         sum(box["loaded_weight"] for box in boxes),
+                         expected_boxes=boxes)[0]
+    assert len(result["placements"]) == len(boxes)
+    assert result["metrics"]["internal_gap_volume_cm3"] <= 1500
+
+
 def test_h1_saved_plan_repack_reduces_clearance_and_stacking_safely():
     lorry, boxes, saved = _h1_case()
     assert validate_plan(saved, lorry, 440.0, expected_boxes=boxes)[0]
@@ -63,7 +86,9 @@ def test_h1_saved_plan_repack_reduces_clearance_and_stacking_safely():
     assert validate_plan(placements, lorry, 440.0, expected_boxes=boxes)[0]
     assert len(placements) == len(boxes)
     assert result["metrics"]["layer_clearance_area_cm2"] < layer_clearance_area(saved)
-    assert result["metrics"]["stacked_box_count"] < sum(p["z"] > 0 for p in saved)
+    # Safe stacking may shorten the occupied cargo length and upper-layer
+    # clearance; it is no longer rejected solely for raising more boxes.
+    assert result["metrics"]["occupied_length_cm"] < max(p["x"] + p["placed_length"] for p in saved) - min(p["x"] for p in saved)
     assert _compactness_score(placements, lorry) < _compactness_score(saved, lorry)
 
 
