@@ -199,7 +199,7 @@ def test_cart_popover_quantities_follow_cart_and_invalid_entry_does_not_commit(m
     import services.payment_service as payments
 
     products = [
-        {**PRODUCT, "product_id": product_id, "product_name": f"Seafood {product_id}", "stock_quantity": 200.0}
+        {**PRODUCT, "product_id": product_id, "product_name": f"Seafood {product_id}", "stock_quantity": 400.0}
         for product_id in (31, 32, 33)
     ]
     product_map = {product["product_id"]: product for product in products}
@@ -231,29 +231,43 @@ def test_cart_popover_quantities_follow_cart_and_invalid_entry_does_not_commit(m
     app.session_state["logged_in"] = True
     app.session_state["user_id"] = 8
     app.session_state["user_role"] = "Customer"
-    app.session_state["cart"] = {31: 50.0, 32: 67.0, 33: 100.0}
+    app.session_state["cart"] = {31: 69.0, 32: 125.0, 33: 300.0}
     # Reproduce the bug: the sync markers agree with the cart, while the actual
     # widget state has been reset to an obsolete value.
     for product_id, quantity in app.session_state["cart"].items():
-        app.session_state[f"cart_popover_quantity_{product_id}"] = 0.0
+        if product_id != 31:
+            app.session_state[f"cart_popover_quantity_{product_id}"] = 0.0
         app.session_state[f"_cart_popover_quantity_sync_{product_id}"] = quantity
+    app.session_state["_cart_quantity_input_invalid"] = {31: True}
+    app.session_state["cart_quantity_input_errors"] = {31: "Quantity must be at least 50 kg."}
 
     app.run()
     assert not app.exception
-    assert [app.number_input(key=f"cart_popover_quantity_{pid}").value for pid in (31, 32, 33)] == [50.0, 67.0, 100.0]
+    assert [app.number_input(key=f"cart_popover_quantity_{pid}").value for pid in (31, 32, 33)] == [69.0, 125.0, 300.0]
+    assert 31 not in app.session_state["cart_quantity_input_errors"]
 
-    app.number_input(key="cart_popover_quantity_32").set_value(67.5).run()
+    app.number_input(key="cart_popover_quantity_32").set_value(125.5).run()
     assert not app.exception
-    assert app.session_state["cart"][32] == 67.5
-    assert app.number_input(key="cart_popover_quantity_32").value == 67.5
+    assert app.session_state["cart"][32] == 125.5
+    assert app.number_input(key="cart_popover_quantity_32").value == 125.5
 
     app.number_input(key="cart_popover_quantity_32").set_value(49.5).run()
     assert not app.exception
-    assert app.session_state["cart"][32] == 67.5
+    assert app.session_state["cart"][32] == 125.5
     assert app.number_input(key="cart_popover_quantity_32").value == 49.5
     assert 32 in app.session_state["cart_quantity_input_errors"]
 
-    app.number_input(key="cart_popover_quantity_32").set_value(68.0).run()
+    app.number_input(key="cart_popover_quantity_32").set_value(126.0).run()
     assert not app.exception
-    assert app.session_state["cart"][32] == 68.0
+    assert app.session_state["cart"][32] == 126.0
     assert 32 not in app.session_state["cart_quantity_input_errors"]
+
+    app.session_state["cart"] = {33: 300.0, 31: 69.0, 32: 126.0}
+    app.run()
+    assert [app.number_input(key=f"cart_popover_quantity_{pid}").value for pid in (33, 31, 32)] == [300.0, 69.0, 126.0]
+    assert sum(app.session_state["cart"].values()) == 495.0
+
+    app.session_state["cart"].pop(31)
+    app.run()
+    assert app.session_state["cart"] == {33: 300.0, 32: 126.0}
+    assert [app.number_input(key=f"cart_popover_quantity_{pid}").value for pid in (33, 32)] == [300.0, 126.0]

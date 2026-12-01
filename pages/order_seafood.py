@@ -85,6 +85,15 @@ def _sync_cart_quantity_widget(product_id: int, cart_quantity: float) -> None:
     quantity_key = f"cart_popover_quantity_{product_id}"
     sync_key = f"_cart_popover_quantity_sync_{product_id}"
     invalid_inputs = st.session_state.setdefault("_cart_quantity_input_invalid", {})
+    if quantity_key not in st.session_state:
+        # Streamlit removes widget state when this page/widget is not rendered,
+        # while our validation marker survives navigation. A missing widget is
+        # a fresh mount, so initialize it from the committed cart quantity.
+        st.session_state[quantity_key] = float(cart_quantity)
+        invalid_inputs.pop(product_id, None)
+        st.session_state.setdefault("cart_quantity_input_errors", {}).pop(product_id, None)
+        st.session_state[sync_key] = float(cart_quantity)
+        return
     try:
         widget_quantity = float(st.session_state.get(quantity_key))
     except (TypeError, ValueError, OverflowError):
