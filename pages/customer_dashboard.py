@@ -13,7 +13,7 @@ from components.theme import apply_theme, page_header
 from components.tables import render_dataframe
 from components.navigation import customer_sidebar
 from components.cards import metric_card, empty_state
-from components.display import friendly_datetime
+from components.display import display_optional, friendly_datetime
 from services.order_service import list_customer_orders
 from services.payment_service import payment_status_label
 
@@ -44,7 +44,7 @@ with c1:
 with c2:
     metric_card(
         "Latest Order",
-        f"#{latest['order_id']}" if latest else "—",
+        f"#{latest['order_id']}" if latest else display_optional(None),
         latest["status"] if latest else "No order yet",
     )
 with c3:

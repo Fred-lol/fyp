@@ -1,5 +1,4 @@
 import sys
-from datetime import datetime
 from pathlib import Path
 import streamlit as st
 PROJECT_DIR=Path(__file__).resolve().parent.parent
@@ -8,6 +7,7 @@ from bootstrap import bootstrap_app
 from components.theme import apply_theme,page_header
 from components.navigation import customer_sidebar
 from components.cards import empty_state
+from components.display import friendly_datetime
 from components.feedback import flash
 from services.order_service import (
     cancellation_customer_message,
@@ -22,12 +22,7 @@ bootstrap_app()
 
 
 def _friendly_timestamp(value):
-    if not value:
-        return "Not available"
-    try:
-        return datetime.fromisoformat(str(value).replace("Z", "+00:00")).strftime("%d %b %Y, %I:%M %p")
-    except ValueError:
-        return str(value)
+    return friendly_datetime(value)
 
 st.set_page_config(page_title="My Orders | AquaLoad",page_icon="📋",layout="wide")
 apply_theme(); customer_sidebar()

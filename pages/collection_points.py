@@ -14,6 +14,7 @@ from components.form_drafts import clear_draft
 from components.form_state import reset_widget_state
 from bootstrap import bootstrap_app
 from components.cards import metric_card
+from components.display import display_optional
 from components.navigation import require_staff, staff_sidebar
 from components.theme import apply_theme, page_header
 from constants import MALAYSIA_STATES
@@ -167,7 +168,7 @@ def _display_address(point):
         parts.append(state)
     if postcode and not re.search(rf"(?<!\d){re.escape(postcode)}(?!\d)", address):
         parts.append(postcode)
-    return ", ".join(parts)
+    return str(display_optional(", ".join(parts)))
 
 
 @st.dialog("Collection point", on_dismiss=_dismiss_point_form)

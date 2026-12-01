@@ -14,6 +14,8 @@ LIGHT_VARS = """
   --aq-status-info-bg:#dff3fb; --aq-status-info-text:#075a7e; --aq-status-danger-bg:#fde3e5; --aq-status-danger-text:#992b32;
   --aq-primary-start:#087ead; --aq-primary-end:#087f86; --aq-on-primary:#ffffff;
   --aq-primary-shadow:rgba(0,135,155,.18); --aq-primary-hover-start:#076f9b; --aq-primary-hover-end:#087f86;
+  --aq-logout-bg:#ffffff; --aq-logout-border:#d6e6ec; --aq-logout-text:#0b3d5c;
+  --aq-logout-hover-bg:#f4fbfd; --aq-logout-hover-border:#9fd3df; --aq-logout-hover-text:#072c42;
   --background-color:#ffffff!important; --secondary-background-color:#f5fbfd!important;
   --text-color:#123b57!important; --primary-color:#007c78!important;
 """
@@ -29,6 +31,8 @@ DARK_VARS = """
   --aq-status-info-bg:#104a66; --aq-status-info-text:#b7e9ff; --aq-status-danger-bg:#602b33; --aq-status-danger-text:#ffb8bd;
   --aq-primary-start:#35d2ca; --aq-primary-end:#4bdde2; --aq-on-primary:#042433;
   --aq-primary-shadow:rgba(53,210,202,.22); --aq-primary-hover-start:#57e2da; --aq-primary-hover-end:#75edf0;
+  --aq-logout-bg:#123342; --aq-logout-border:#315363; --aq-logout-text:#ffffff;
+  --aq-logout-hover-bg:#1a4656; --aq-logout-hover-border:#57e2da; --aq-logout-hover-text:#ffffff;
   --background-color:#071a27!important; --secondary-background-color:#0e2938!important;
   --text-color:#f5fbfd!important; --primary-color:#35d2ca!important;
 """
@@ -182,14 +186,6 @@ button[data-testid="stBaseButton-secondary"] *{color:var(--aq-on-primary)!import
 .stButton [data-testid="stBaseButton-secondary"]:hover,
 button[data-testid="stBaseButton-secondary"]:hover{background:linear-gradient(135deg,var(--aq-primary-hover-start),var(--aq-primary-hover-end))!important;border:none!important;color:var(--aq-on-primary)!important}
 
-/* Logout remains a neutral navigation action, rather than inheriting the
-   dark Cancel treatment used in forms.  Streamlit exposes widget keys as
-   st-key-* wrapper classes. */
-[data-testid="stSidebar"] .st-key-customer_logout button,
-[data-testid="stSidebar"] .st-key-staff_logout button{background:#ffffff!important;border:1px solid #d6e6ec!important;color:#0b3d5c!important;box-shadow:none!important}
-[data-testid="stSidebar"] .st-key-customer_logout button *,
-[data-testid="stSidebar"] .st-key-staff_logout button *{color:#0b3d5c!important;fill:currentColor!important;stroke:currentColor!important}
-
 /* Data-frame toolbar controls (table, download, copy and full-screen) are
    Streamlit icon buttons rather than .stButton controls.  Give the toolbar
    its own opaque themed surface so the icons never disappear in dark mode. */
@@ -299,11 +295,6 @@ div[class*="stElementToolbar"] button:hover{
   stroke:currentColor!important;
   opacity:1!important;
 }
-[data-testid="stSidebar"] .st-key-customer_logout button:hover,
-[data-testid="stSidebar"] .st-key-staff_logout button:hover{background:#f4fbfd!important;border-color:#9fd3df!important;color:#072c42!important}
-[data-testid="stSidebar"] .st-key-customer_logout button:hover *,
-[data-testid="stSidebar"] .st-key-staff_logout button:hover *{color:#072c42!important}
-
 /* The file-upload picker is an action, not a Cancel button.  Streamlit labels
    it as a secondary button, so explicitly give it the same accessible,
    theme-aware colour treatment as other upload actions. */
@@ -376,13 +367,6 @@ div[class*="stElementToolbar"] button:hover{
 [data-testid="stMetric"]{min-height:104px!important;display:flex!important;flex-direction:column!important;justify-content:center!important}
 [data-testid="stTabs"] [data-baseweb="tab"]{font-weight:750!important;color:var(--aq-text)!important}
 [data-testid="stTabs"] [aria-selected="true"]{color:var(--aq-teal)!important}
-
-/* Logout is navigation, not a destructive/save action: retain its familiar
-   neutral appearance after the universal action-button rules above. */
-[data-testid="stSidebar"] .st-key-customer_logout button,
-[data-testid="stSidebar"] .st-key-staff_logout button{background:#ffffff!important;border:1px solid #d6e6ec!important;color:#0b3d5c!important;box-shadow:none!important;transform:none!important}
-[data-testid="stSidebar"] .st-key-customer_logout button *,
-[data-testid="stSidebar"] .st-key-staff_logout button *{color:#0b3d5c!important;fill:currentColor!important;stroke:currentColor!important}
 
 .aq-checkout-line{display:flex;justify-content:space-between;gap:16px;padding:10px 0;border-bottom:1px solid var(--aq-border)}
 .aq-checkout-line:last-child{border-bottom:none}.aq-money{font-weight:800;color:var(--aq-navy)}
@@ -518,6 +502,35 @@ button[aria-label^="Help for"]:focus-visible,button[data-testid="stTooltipIcon"]
 [data-testid="stException"] :is(p,span,strong,code,pre){color:var(--aq-error-ink)!important;-webkit-text-fill-color:currentColor!important;opacity:1!important}
 """
 
+LOGOUT_CSS = r"""
+/* Apply after the shared portal button rules to keep both Logout controls
+   theme-aware without affecting other sidebar actions. */
+#stSidebar .st-key-customer_logout button,
+#stSidebar .st-key-staff_logout button{
+  background:var(--aq-logout-bg)!important;border:1px solid var(--aq-logout-border)!important;
+  color:var(--aq-logout-text)!important;-webkit-text-fill-color:var(--aq-logout-text)!important;
+  box-shadow:none!important;transform:none!important;
+}
+#stSidebar .st-key-customer_logout button *,
+#stSidebar .st-key-staff_logout button *{
+  color:var(--aq-logout-text)!important;-webkit-text-fill-color:var(--aq-logout-text)!important;
+  fill:currentColor!important;stroke:currentColor!important;opacity:1!important;
+}
+#stSidebar .st-key-customer_logout button:hover,
+#stSidebar .st-key-staff_logout button:hover{
+  background:var(--aq-logout-hover-bg)!important;border-color:var(--aq-logout-hover-border)!important;
+  color:var(--aq-logout-hover-text)!important;-webkit-text-fill-color:var(--aq-logout-hover-text)!important;
+}
+#stSidebar .st-key-customer_logout button:hover *,
+#stSidebar .st-key-staff_logout button:hover *{
+  color:var(--aq-logout-hover-text)!important;-webkit-text-fill-color:var(--aq-logout-hover-text)!important;
+}
+#stSidebar .st-key-customer_logout button:focus-visible,
+#stSidebar .st-key-staff_logout button:focus-visible{
+  outline:3px solid color-mix(in srgb,var(--aq-cyan) 78%,transparent)!important;outline-offset:2px!important;
+}
+"""
+
 
 def _theme_css(preference: str) -> str:
     preference = (preference or "System").title()
@@ -533,7 +546,7 @@ def _theme_css(preference: str) -> str:
         root = f":root{{{LIGHT_VARS}}}@media (prefers-color-scheme: dark){{:root{{{DARK_VARS}}}}}"
         control_css = f"@media (prefers-color-scheme: dark){{{DARK_SEGMENTED_CONTROL_CSS}}}"
         table_css = f"@media (prefers-color-scheme: dark){{{DARK_TABLE_TEXT_CSS}}}"
-    return f"<style>{root}{BASE_CSS}{control_css}{UI_FOUNDATION_CSS}{PORTAL_CSS}{notification_css(preference)}{table_css}{ACCESSIBILITY_CSS}</style>"
+    return f"<style>{root}{BASE_CSS}{control_css}{UI_FOUNDATION_CSS}{PORTAL_CSS}{notification_css(preference)}{table_css}{ACCESSIBILITY_CSS}{LOGOUT_CSS}</style>"
 
 
 def apply_theme(preference=None):

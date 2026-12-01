@@ -15,7 +15,7 @@ from bootstrap import bootstrap_app
 from components.theme import apply_theme, page_header
 from components.tables import render_dataframe
 from components.navigation import staff_sidebar, require_staff
-from components.display import friendly_datetime
+from components.display import display_optional, friendly_datetime
 from services.optimization_service import get_plan, list_plans, saved_weight_utilization
 from services.report_service import generate_report, list_reports, get_report, report_csv_bytes
 
@@ -41,7 +41,7 @@ def render_reports(plans):
         st.info("No loading plans were saved in the past 30 days.")
     else:
         plan_map = {
-            f"Plan #{p['plan_id']} · {p['plate_number']} · {p.get('collection_point') or 'No collection point'}": p
+            f"Plan #{p['plan_id']} · {p['plate_number']} · {display_optional(p.get('collection_point'))}": p
             for p in plans
         }
         plan_label = st.selectbox("Saved Loading Plan", list(plan_map))
@@ -65,7 +65,7 @@ def render_reports(plans):
             "Report": f"#{r['report_id']}",
             "Loading Plan": f"#{r['plan_id']}",
             "Lorry": r["plate_number"],
-            "Collection Point": r.get("collection_point") or "Not assigned",
+            "Collection Point": display_optional(r.get("collection_point")),
             "Generated On": friendly_datetime(r["generated_at"]),
             "Boxes": r["total_boxes"],
             "Space Used": f"{float(r['space_utilization']):.1f}%",
@@ -93,7 +93,7 @@ def render_reports(plans):
         st.divider()
         st.header(f"Loading Report #{report_id}", anchor=False)
         st.caption(
-            f"Plan #{plan['plan_id']} · {plan['plate_number']} · {plan.get('collection_point') or 'No collection point'} · Generated {friendly_datetime(report['generated_at'])}"
+            f"Plan #{plan['plan_id']} · {plan['plate_number']} · {display_optional(plan.get('collection_point'))} · Generated {friendly_datetime(report['generated_at'])}"
         )
 
         a, b, c, d = st.columns(4)

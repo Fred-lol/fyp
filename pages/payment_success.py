@@ -9,6 +9,7 @@ if str(PROJECT_DIR) not in sys.path:
 
 from bootstrap import bootstrap_app
 from components.theme import apply_theme, page_header
+from components.display import display_optional
 from components.navigation import customer_sidebar
 from services.order_service import get_order
 from services.payment_service import payment_status_label
@@ -43,8 +44,8 @@ with st.container(border=True):
     d.metric("Order Status", order["status"])
 
     st.divider()
-    st.write(f"**Payment Method:** {payment.get('payment_method') or '—'}")
-    st.write(f"**Payment Reference:** {payment.get('transaction_reference') or '—'}")
+    st.write(f"**Payment Method:** {display_optional(payment.get('payment_method'))}")
+    st.write(f"**Payment Reference:** {display_optional(payment.get('transaction_reference'))}")
     st.write(f"**Total Seafood Weight:** {float(order.get('total_weight_kg') or 0):g} kg")
     st.write(
         f"**Collection Point:** {order.get('collection_point_name') or order.get('collection_point') or 'Not assigned'}"

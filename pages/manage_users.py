@@ -11,6 +11,7 @@ if str(PROJECT_DIR) not in sys.path:
 from components.form_drafts import clear_draft
 from bootstrap import bootstrap_app
 from components.cards import empty_state, metric_card
+from components.display import display_optional
 from components.display import friendly_datetime
 from components.navigation import require_staff, staff_sidebar
 from components.theme import apply_theme, page_header
@@ -106,7 +107,7 @@ def _show_update_dialog(selected):
     user_id = selected["user_id"]
     st.caption(f"{selected['full_name']} · {selected['email']}")
     st.text_input("Full name", value=selected["full_name"], disabled=True)
-    st.text_input("Phone number", value=selected["phone_number"] or "", disabled=True)
+    st.text_input("Phone number", value=str(display_optional(selected.get("phone_number"))), disabled=True)
     st.text_input("Role", value=selected["role"], disabled=True)
     st.selectbox(
         "Account status",
@@ -193,7 +194,7 @@ for user in rows:
         "user_id": user["user_id"],
         "full_name": user["full_name"],
         "email": user["email"],
-        "phone_number": user["phone_number"],
+        "phone_number": display_optional(user.get("phone_number")),
         "role": user["role"],
         "status": user["status"],
         "created_at": friendly_datetime(user["created_at"]),

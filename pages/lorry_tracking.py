@@ -4,7 +4,6 @@ import math
 import os
 import sys
 import time
-from datetime import datetime
 from pathlib import Path
 
 import requests
@@ -19,6 +18,7 @@ from bootstrap import bootstrap_app
 from components.alert_theme import notification_css
 from components.navigation import require_staff, staff_sidebar
 from components.theme import apply_theme, page_header
+from components.display import friendly_datetime
 from services.tracking_assignment_service import get_lorry_assignment
 from services.lorry_service import list_lorries
 
@@ -40,12 +40,7 @@ SIMULATION_SPEEDS = {
 
 
 def _display_time(value):
-    if not value:
-        return "Not available"
-    try:
-        return datetime.fromisoformat(str(value).replace("Z", "+00:00")).strftime("%d %b %Y, %I:%M %p")
-    except ValueError:
-        return str(value)
+    return friendly_datetime(value)
 
 
 def _latest_location(lorry_id):

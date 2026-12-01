@@ -2,7 +2,6 @@ import json
 import math
 import os
 import sys
-from datetime import datetime
 from pathlib import Path
 
 import pandas as pd
@@ -19,6 +18,7 @@ from components.cards import empty_state
 from components.navigation import customer_sidebar
 from components.theme import apply_theme, page_header
 from components.tables import render_dataframe
+from components.display import friendly_datetime
 from services.order_service import get_order, list_customer_orders
 from services.tracking_service import get_order_tracking
 from services.payment_service import payment_status_label
@@ -30,14 +30,7 @@ TRACKING_API_BASE = os.getenv("AQUALOAD_TRACKING_API", "http://127.0.0.1:8000")
 
 
 def _display_timestamp(value):
-    if not value:
-        return "Not available"
-    if isinstance(value, datetime):
-        return value.strftime("%d %b %Y, %I:%M %p")
-    try:
-        return datetime.fromisoformat(str(value).replace("Z", "+00:00")).strftime("%d %b %Y, %I:%M %p")
-    except ValueError:
-        return str(value)
+    return friendly_datetime(value)
 
 
 def _next_step(status):

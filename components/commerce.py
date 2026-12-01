@@ -3,6 +3,7 @@ from html import escape
 
 import streamlit as st
 
+from components.display import display_optional
 from components.seafood_images import seafood_card_image
 from constants import LOW_STOCK_THRESHOLD, MIN_WHOLESALE_ORDER_KG
 
@@ -105,8 +106,8 @@ def product_details(product, project_dir, on_add, *, is_favorite=False, on_favor
                 args=(product_id,),
             )
         st.html(
-            f'<div class="aq-detail-meta">{escape(product.get("category") or "Seafood")}</div>'
-            f'<p class="aq-detail-description">{escape(product.get("description") or "Fresh seafood available for wholesale ordering.")}</p>'
+            f'<div class="aq-detail-meta">{escape(str(display_optional(product.get("category"))))}</div>'
+            f'<p class="aq-detail-description">{escape(str(display_optional(product.get("description"))))}</p>'
             f'<div class="aq-detail-price">RM {price:,.2f} / {unit}</div>'
             f'<div class="aq-detail-stock">{stock:g} {unit} available</div>'
             f'<p>Minimum order: {MIN_WHOLESALE_ORDER_KG:g} {unit}</p>'

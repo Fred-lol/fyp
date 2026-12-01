@@ -12,7 +12,7 @@ from components.form_drafts import clear_draft
 from bootstrap import bootstrap_app
 from components.theme import apply_theme, page_header
 from components.tables import render_dataframe
-from components.display import friendly_datetime
+from components.display import display_optional, friendly_datetime
 from components.navigation import staff_sidebar, require_staff
 from constants import ORDER_STATUSES
 from services.box_service import list_box_inventory
@@ -27,6 +27,16 @@ from services.order_service import (
     set_manual_box_requirements,
 )
 from services.payment_service import payment_status_label
+
+
+def _customer_location(record):
+    """Show available location parts without leaving blank segments."""
+    parts = [
+        str(display_optional(record.get("customer_city"))),
+        str(display_optional(record.get("customer_state"))),
+    ]
+    parts = [part for part in parts if part != "-"]
+    return ", ".join(parts) if parts else "-"
 
 bootstrap_app()
 st.set_page_config(page_title="Customer Orders | AquaLoad", page_icon="📋", layout="wide")
@@ -163,7 +173,7 @@ if not orders:
 summary_rows = [{
     "Order": f"#{o['order_id']}",
     "Customer": o["customer_name"],
-    "Customer Location": f"{o.get('customer_city') or '—'}, {o.get('customer_state') or '—'}",
+    "Customer Location": _customer_location(o),
     "Status": o["status"],
     "Total Seafood Weight": f"{float(o['total_weight_kg']):g} kg",
     "Payment": payment_status_label(o.get("payment_status")),
@@ -184,7 +194,7 @@ with left:
     with st.container(border=True):
         st.markdown(f"### Order #{order['order_id']}")
         st.write(f"**Customer:** {order['customer_name']} ({order['customer_email']})")
-        st.write(f"**Customer Location:** {order.get('customer_city') or '—'}, {order.get('customer_state') or '—'}")
+        st.write(f"**Customer Location:** {_customer_location(order)}")
         st.write(f"**Current Status:** {order['status']}")
         payment = order.get("payment") or {}
         st.write(f"**Payment status:** {payment_status_label(payment.get('payment_status'))} · RM {float(payment.get('amount') or order.get('total_amount') or 0):,.2f}")
@@ -197,14 +207,14 @@ with left:
         st.markdown("#### Status History")
         for h in order["history"]:
             note = f" — {h['note']}" if h.get("note") else ""
-            st.caption(f"{friendly_datetime(h['updated_at'])} · {h['status']} · {h['updated_by_name']}{note}")
+            st.caption(f"{friendly_datetime(h.get('updated_at'))} · {h['status']} · {display_optional(h.get('updated_by_name'))}{note}")
 
 if archived_view:
     with right:
         with st.container(border=True):
             st.markdown("### Archived Record")
             st.info("This order is archived and read-only.")
-            st.write(f"**Archived on:** {friendly_datetime(order.get('archived_at'), 'Recorded in the archive')}")
+            st.write(f"**Archived on:** {friendly_datetime(order.get('archived_at'))}")
             st.write("Collection point, box requirements, payment, and status history are retained in this record.")
     st.stop()
 

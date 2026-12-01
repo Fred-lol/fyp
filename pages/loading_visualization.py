@@ -12,6 +12,7 @@ if str(PROJECT_DIR) not in sys.path:
 
 from bootstrap import bootstrap_app
 from components.cards import info_card
+from components.display import display_optional
 from components.theme import apply_theme, page_header
 from components.tables import render_dataframe
 from components.navigation import staff_sidebar, require_staff
@@ -119,6 +120,8 @@ scene_data = {
         "orientation": p["orientation"],
     } for p in plan["placements"]],
 }
+for box in scene_data["boxes"]:
+    box["customer_name"] = str(display_optional(box.get("customer_name")))
 data_json = json.dumps(scene_data)
 camera_script = (PROJECT_DIR / "components" / "loading_camera.js").read_text(encoding="utf-8")
 
@@ -351,7 +354,7 @@ sequence_df = pd.DataFrame([{
     "Sequence": p["sequence_number"],
     "Box Label": p.get("box_label"),
     "Order": f"#{p['order_id']}",
-    "Customer": p.get("customer_name", "Customer"),
+    "Customer": display_optional(p.get("customer_name")),
     "Box Size": f"{int(p.get('capacity_litre') or 0)}L",
     "Placed Size": f"{p['placed_length']:g} × {p['placed_width']:g} × {p['placed_height']:g} cm",
     "Weight": f"{p['loaded_weight']:.1f} kg",

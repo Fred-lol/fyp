@@ -9,6 +9,7 @@ if str(PROJECT_DIR) not in sys.path:
     sys.path.insert(0, str(PROJECT_DIR))
 
 from components.form_drafts import clear_draft
+from components.display import display_optional
 from bootstrap import bootstrap_app
 from components.navigation import customer_sidebar, require_login, staff_sidebar
 from components.theme import apply_theme, page_header
@@ -127,7 +128,7 @@ def _show_feedback(ok: bool, message: str) -> None:
 
 def _profile_value(label: str, value: str) -> None:
     """Render a readable view-only detail instead of a disabled form input."""
-    display_value = value.strip() if isinstance(value, str) and value.strip() else "Not provided"
+    display_value = str(display_optional(value))
     st.html(
         '<div class="aq-profile-field">'
         f'<span class="aq-profile-field-label">{html.escape(label)}</span>'

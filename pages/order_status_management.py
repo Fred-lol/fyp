@@ -12,7 +12,7 @@ from components.form_drafts import clear_draft
 from bootstrap import bootstrap_app
 from components.theme import apply_theme, page_header
 from components.tables import render_dataframe
-from components.display import friendly_datetime
+from components.display import display_optional, friendly_datetime
 from components.navigation import staff_sidebar, require_staff
 from components.feedback import flash
 from services.order_service import list_all_orders, get_order, allowed_next_statuses, update_order_status
@@ -72,7 +72,7 @@ with right:
         st.markdown("### Tracking Records")
         for idx, h in enumerate(order["history"], start=1):
             st.markdown(f"**{idx}. {h['status']}**")
-            st.caption(f"{friendly_datetime(h['updated_at'])} · {h['updated_by_name']}")
+            st.caption(f"{friendly_datetime(h.get('updated_at'))} · {display_optional(h.get('updated_by_name'))}")
             if h.get("note"):
                 st.write(h["note"])
             if idx != len(order["history"]):
