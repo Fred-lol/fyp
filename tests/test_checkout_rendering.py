@@ -151,3 +151,47 @@ def test_checkout_lists_same_available_points_for_every_customer_state(monkeypat
     assert set(selector.options) == {
         'Kuala Perlis Point - Perlis', 'Penang Point - Pulau Pinang', 'Kedah Point - Kedah'
     }
+
+
+def test_checkout_refreshes_stale_point_snapshot_and_preserves_valid_selection(monkeypatch):
+    import bootstrap
+    import components.navigation as nav
+    import services.collection_point_service as points
+    import services.payment_service as payment
+    import streamlit as st
+
+    monkeypatch.setattr(bootstrap, 'bootstrap_app', lambda: None)
+    monkeypatch.setattr(nav, 'customer_sidebar', lambda: None)
+    current_points = [
+        {'collection_point_id': 1, 'point_name': 'Perlis Point', 'state': 'Perlis', 'status': 'Available'},
+        {'collection_point_id': 2, 'point_name': 'New Penang Point', 'state': 'Pulau Pinang', 'status': 'Available'},
+    ]
+    queries = []
+    monkeypatch.setattr(points, 'list_collection_points', lambda status: queries.append(status) or current_points)
+    summary = {
+        'items': [{'product_id': 1, 'product_name': 'Fish', 'quantity': 50.0,
+                   'unit_price': 20.0, 'line_total': 1000.0, 'stock_quantity': 100.0,
+                   'availability_status': 'Available'}],
+        'total_weight_kg': 50.0,
+        'total_amount': 1000.0,
+    }
+    monkeypatch.setattr(payment, 'checkout_summary', lambda items: summary)
+    monkeypatch.setattr(st, 'switch_page', lambda page: None)
+    app = AppTest.from_file(Path('pages/payment.py').resolve())
+    app.session_state['user_id'] = 1
+    app.session_state['cart'] = {1: 50.0}
+    app.session_state['checkout_fingerprint'] = (1, ((1, 50.0),))
+    app.session_state['checkout_snapshot'] = summary
+    app.session_state['checkout_token'] = 'existing-checkout'
+    app.session_state['checkout_points'] = [current_points[0]]
+    app.session_state['_checkout_points_loaded_at'] = -100000.0
+    app.session_state['payment_point_id'] = 1
+    app.session_state['payment_errors'] = {}
+
+    app.run()
+
+    assert not app.exception
+    assert queries == ['Available']
+    selector = next(item for item in app.selectbox if item.key == 'payment_point_id')
+    assert set(selector.options) == {'Perlis Point - Perlis', 'New Penang Point - Pulau Pinang'}
+    assert selector.value == 1

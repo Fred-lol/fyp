@@ -189,3 +189,71 @@ def test_detail_favorite_icon_toggles_and_stays_synchronized(catalogue_app):
 
     app.button(key="back_to_catalogue").click().run()
     assert app.button(key="favorite_31").help == "Remove from favorites"
+
+
+def test_cart_popover_quantities_follow_cart_and_invalid_entry_does_not_commit(monkeypatch):
+    import bootstrap
+    import components.navigation as navigation
+    import services.favorites_service as favorites
+    import services.order_service as orders
+    import services.payment_service as payments
+
+    products = [
+        {**PRODUCT, "product_id": product_id, "product_name": f"Seafood {product_id}", "stock_quantity": 200.0}
+        for product_id in (31, 32, 33)
+    ]
+    product_map = {product["product_id"]: product for product in products}
+    monkeypatch.setattr(bootstrap, "bootstrap_app", lambda: None)
+    monkeypatch.setattr(navigation, "customer_sidebar", lambda: None)
+    monkeypatch.setattr(navigation, "require_role", lambda *roles: None)
+    monkeypatch.setattr(orders, "list_products", lambda *args: products)
+    monkeypatch.setattr(orders, "product_categories", lambda: ["Fish"])
+    monkeypatch.setattr(favorites, "list_favorite_product_ids", lambda customer_id: set())
+    monkeypatch.setattr(favorites, "set_favorite", lambda *args: (True, "Favorite saved."))
+
+    def summary(items):
+        lines = []
+        for product_id, quantity in items:
+            product = product_map[int(product_id)]
+            lines.append({
+                **product,
+                "quantity": float(quantity),
+                "line_total": float(quantity) * product["unit_price"],
+            })
+        return {
+            "items": lines,
+            "total_weight_kg": sum(line["quantity"] for line in lines),
+            "total_amount": sum(line["line_total"] for line in lines),
+        }
+
+    monkeypatch.setattr(payments, "checkout_summary", summary)
+    app = AppTest.from_file(Path("pages/order_seafood.py").resolve())
+    app.session_state["logged_in"] = True
+    app.session_state["user_id"] = 8
+    app.session_state["user_role"] = "Customer"
+    app.session_state["cart"] = {31: 50.0, 32: 67.0, 33: 100.0}
+    # Reproduce the bug: the sync markers agree with the cart, while the actual
+    # widget state has been reset to an obsolete value.
+    for product_id, quantity in app.session_state["cart"].items():
+        app.session_state[f"cart_popover_quantity_{product_id}"] = 0.0
+        app.session_state[f"_cart_popover_quantity_sync_{product_id}"] = quantity
+
+    app.run()
+    assert not app.exception
+    assert [app.number_input(key=f"cart_popover_quantity_{pid}").value for pid in (31, 32, 33)] == [50.0, 67.0, 100.0]
+
+    app.number_input(key="cart_popover_quantity_32").set_value(67.5).run()
+    assert not app.exception
+    assert app.session_state["cart"][32] == 67.5
+    assert app.number_input(key="cart_popover_quantity_32").value == 67.5
+
+    app.number_input(key="cart_popover_quantity_32").set_value(49.5).run()
+    assert not app.exception
+    assert app.session_state["cart"][32] == 67.5
+    assert app.number_input(key="cart_popover_quantity_32").value == 49.5
+    assert 32 in app.session_state["cart_quantity_input_errors"]
+
+    app.number_input(key="cart_popover_quantity_32").set_value(68.0).run()
+    assert not app.exception
+    assert app.session_state["cart"][32] == 68.0
+    assert 32 not in app.session_state["cart_quantity_input_errors"]

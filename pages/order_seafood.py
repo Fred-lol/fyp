@@ -58,11 +58,12 @@ def _catalogue_products(search: str, category: str) -> list[dict]:
 
 def _change_cart_quantity(product_id: int) -> None:
     quantity_key = f"cart_popover_quantity_{product_id}"
-    errors = st.session_state.setdefault("cart_quantity_errors", {})
+    errors = st.session_state.setdefault("cart_quantity_input_errors", {})
     raw_quantity = st.session_state.get(quantity_key)
     available, message = _cart_quantity_available(product_id, raw_quantity)
     if not available:
         errors[product_id] = message or ORDER_QUANTITY_ERROR
+        st.session_state.setdefault("_cart_quantity_input_invalid", {})[product_id] = True
         return
     quantity = normalize_order_quantity(raw_quantity)
     st.session_state.cart[product_id] = quantity
@@ -70,7 +71,32 @@ def _change_cart_quantity(product_id: int) -> None:
     st.session_state[f"_cart_popover_quantity_sync_{product_id}"] = quantity
     st.session_state[f"cart_quantity_{product_id}"] = quantity
     st.session_state[f"_cart_quantity_detail_sync_{product_id}"] = quantity
+    st.session_state.setdefault("_cart_quantity_input_invalid", {}).pop(product_id, None)
     errors.pop(product_id, None)
+
+
+def _sync_cart_quantity_widget(product_id: int, cart_quantity: float) -> None:
+    """Repair stale widget state without discarding an invalid value just entered.
+
+    The cart is authoritative. The old guard compared only its sync marker to
+    the cart quantity, so a stale widget value (including 0.0) survived whenever
+    that marker had already been set to the right quantity.
+    """
+    quantity_key = f"cart_popover_quantity_{product_id}"
+    sync_key = f"_cart_popover_quantity_sync_{product_id}"
+    invalid_inputs = st.session_state.setdefault("_cart_quantity_input_invalid", {})
+    try:
+        widget_quantity = float(st.session_state.get(quantity_key))
+    except (TypeError, ValueError, OverflowError):
+        widget_quantity = None
+
+    widget_matches_cart = (
+        widget_quantity is not None
+        and abs(widget_quantity - float(cart_quantity)) < 1e-9
+    )
+    if not widget_matches_cart and not invalid_inputs.get(product_id):
+        st.session_state[quantity_key] = float(cart_quantity)
+    st.session_state[sync_key] = float(cart_quantity)
 
 
 def _change_detail_quantity(product_id: int) -> None:
@@ -103,11 +129,20 @@ def _add_product_to_cart(product_id: int, product_name: str) -> None:
     st.session_state[popover_key] = quantity
     st.session_state[f"_cart_popover_quantity_sync_{product_id}"] = quantity
     st.session_state.setdefault("cart_quantity_errors", {}).pop(product_id, None)
+    st.session_state.setdefault("cart_quantity_input_errors", {}).pop(product_id, None)
+    st.session_state.setdefault("_cart_quantity_input_invalid", {}).pop(product_id, None)
     st.session_state.pop("detail_quantity_error", None)
     st.session_state.pop("selected_seafood_id", None)
 
 
 def _open_product_details(product_id: int) -> None:
+    # Opening a details view starts from the authoritative cart quantity (or
+    # the wholesale minimum for a new item), never a leftover widget value.
+    product_id = int(product_id)
+    quantity = float(st.session_state.cart.get(product_id, MIN_ORDER_QUANTITY_KG))
+    st.session_state[f"cart_quantity_{product_id}"] = quantity
+    st.session_state[f"_cart_quantity_detail_sync_{product_id}"] = quantity
+    st.session_state.pop("detail_quantity_error", None)
     st.session_state.selected_seafood_id = product_id
 
 
@@ -226,10 +261,7 @@ def ordering_workspace() -> None:
                             quantity_col, remove_col = st.columns([5, .75], vertical_alignment="bottom")
                             with quantity_col:
                                 quantity_key = f"cart_popover_quantity_{line['product_id']}"
-                                sync_key = f"_cart_popover_quantity_sync_{line['product_id']}"
-                                if quantity_key not in st.session_state or st.session_state.get(sync_key) != line_quantity:
-                                    st.session_state[quantity_key] = line_quantity
-                                    st.session_state[sync_key] = line_quantity
+                                _sync_cart_quantity_widget(product_id, line_quantity)
                                 st.number_input(
                                     f"Quantity for {line['product_name']} ({line['unit']})", min_value=0.0,
                                     max_value=max(float(MIN_ORDER_QUANTITY_KG), line_stock, line_quantity),
@@ -238,6 +270,8 @@ def ordering_workspace() -> None:
                                 )
                                 if quantity_errors.get(product_id):
                                     st.error(quantity_errors[product_id])
+                                elif input_error := st.session_state.setdefault("cart_quantity_input_errors", {}).get(product_id):
+                                    st.error(input_error)
                             with remove_col:
                                 if st.button(":material/delete:", key=f"remove_cart_item_{line['product_id']}", help=f"Remove {line['product_name']} from cart", type="tertiary"):
                                     st.session_state.cart.pop(line["product_id"], None)
@@ -246,6 +280,8 @@ def ordering_workspace() -> None:
                                     st.session_state.pop(f"cart_quantity_{line['product_id']}", None)
                                     st.session_state.pop(f"_cart_quantity_detail_sync_{line['product_id']}", None)
                                     st.session_state.setdefault("cart_quantity_errors", {}).pop(product_id, None)
+                                    st.session_state.setdefault("cart_quantity_input_errors", {}).pop(product_id, None)
+                                    st.session_state.setdefault("_cart_quantity_input_invalid", {}).pop(product_id, None)
                                     st.session_state.catalogue_feedback = f"{line['product_name']} removed from cart."
                                     st.rerun(scope="fragment")
                     st.html(f"""<div class="aq-cart-totals"><strong>Total seafood weight</strong><div>{cart_summary['total_weight_kg']:g} kg</div><div class="aq-cart-total-amount">RM {cart_summary['total_amount']:,.2f}</div></div>""")
@@ -253,7 +289,7 @@ def ordering_workspace() -> None:
                         invalid = [line for line in cart_summary["items"] if line["availability_status"] != "Available" or line["stock_quantity"] < float(MIN_ORDER_QUANTITY_KG) or not valid_order_quantity(line["quantity"]) or line["quantity"] > line["stock_quantity"] + 1e-9]
                         if cart_summary_error:
                             st.error(cart_summary_error)
-                        elif invalid or st.session_state.get("cart_quantity_errors"):
+                        elif invalid or st.session_state.get("cart_quantity_errors") or st.session_state.get("cart_quantity_input_errors"):
                             st.error("Resolve the highlighted quantity or stock issues before payment.")
                         else:
                             st.session_state.checkout_cart = list(st.session_state.cart.items())

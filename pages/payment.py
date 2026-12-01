@@ -2,6 +2,7 @@
 import sys
 from html import escape
 from pathlib import Path
+from time import monotonic
 from uuid import uuid4
 import streamlit as st
 
@@ -22,6 +23,8 @@ from services.quantity_service import (
     ORDER_QUANTITY_ERROR,
     valid_order_quantity,
 )
+
+COLLECTION_POINT_REFRESH_SECONDS = 20
 
 bootstrap_app()
 st.set_page_config(page_title="Checkout | AquaLoad", page_icon="AquaLoad.png", layout="wide")
@@ -214,7 +217,8 @@ except (TypeError, ValueError, OverflowError):
     st.error("Your cart contains an invalid quantity. Return to the catalogue and correct it before checkout.")
     st.stop()
 fingerprint = (st.session_state.user_id, fingerprint_items)
-if st.session_state.get('checkout_fingerprint') != fingerprint:
+new_checkout = st.session_state.get('checkout_fingerprint') != fingerprint
+if new_checkout:
     st.session_state.checkout_fingerprint = fingerprint
     st.session_state.checkout_token = str(uuid4())
     try:
@@ -222,11 +226,36 @@ if st.session_state.get('checkout_fingerprint') != fingerprint:
     except Exception:
         st.error("Your order could not be refreshed. Check your connection and try again.")
         st.stop()
-    st.session_state.checkout_points = list_collection_points('Available')
     # Start each new cart checkout without an old collection-point choice;
     # preserve it across reruns while the cart fingerprint stays unchanged.
     st.session_state.payment_point_id = None
     st.session_state.payment_errors = {}
+
+# Keep point lists session-local, but refresh them periodically so newly
+# activated/deactivated Supabase records appear without querying on every
+# payment-field rerun. A valid current choice is retained across refreshes.
+points_loaded_at = st.session_state.get('_checkout_points_loaded_at')
+try:
+    points_are_stale = (
+        not isinstance(st.session_state.get('checkout_points'), list)
+        or points_loaded_at is None
+        or monotonic() - float(points_loaded_at) >= COLLECTION_POINT_REFRESH_SECONDS
+    )
+except (TypeError, ValueError, OverflowError):
+    points_are_stale = True
+if new_checkout or points_are_stale:
+    selected_point_before_refresh = st.session_state.get('payment_point_id')
+    refreshed_points = list_collection_points('Available')
+    st.session_state.checkout_points = refreshed_points
+    st.session_state._checkout_points_loaded_at = monotonic()
+    active_point_ids = {point['collection_point_id'] for point in refreshed_points}
+    if new_checkout:
+        st.session_state.payment_point_id = None
+    elif selected_point_before_refresh is not None and selected_point_before_refresh not in active_point_ids:
+        st.session_state.payment_point_id = None
+        errors = dict(st.session_state.get('payment_errors') or {})
+        errors['collection_point'] = 'The selected collection point is no longer available. Choose an active point.'
+        st.session_state.payment_errors = errors
 summary = st.session_state.checkout_snapshot
 if not summary['items'] or len(summary['items']) != len(cart):
     st.error('Your cart is no longer available. Return to the catalogue to choose seafood.')
