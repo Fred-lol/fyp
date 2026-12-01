@@ -112,8 +112,37 @@ def test_favorite_persists_and_add_to_cart_returns_to_catalogue(catalogue_app):
     app.button(key="detail_add_to_cart").click().run()
     assert not app.exception
     assert app.session_state.get("selected_seafood_id") is None
-    assert app.session_state["cart"] == {31: 10}
+    assert app.session_state["cart"] == {31: 0.5}
     assert app.session_state["logged_in"] is True
+
+
+def test_detail_quantity_starts_from_saved_cart_quantity_and_updates_subtotal(catalogue_app):
+    app, _ = catalogue_app
+    app.session_state["cart"] = {31: 7.5}
+    app.run()
+    app.button(key="view_details_31").click().run()
+
+    quantity = next(item for item in app.number_input if item.key == "cart_quantity_31")
+    assert quantity.value == 7.5
+    quantity.set_value(8.5).run()
+    assert app.session_state["cart"][31] == 7.5
+    next(item for item in app.number_input if item.key == "cart_quantity_31").set_value(9.0).run()
+    app.button(key="detail_add_to_cart").click().run()
+    assert app.session_state["cart"][31] == 9.0
+    assert not app.exception
+
+
+def test_invalid_cart_quantity_is_kept_and_reported_inline(catalogue_app):
+    app, _ = catalogue_app
+    app.run()
+    app.button(key="view_details_31").click().run()
+    app.number_input(key="cart_quantity_31").set_value(0.25).run()
+    app.button(key="detail_add_to_cart").click().run()
+
+    assert app.session_state["cart"] == {}
+    assert app.session_state["cart_quantity_31"] == 0.25
+    assert "0.5 kg increments" in app.session_state["detail_quantity_error"]
+    assert not app.exception
 
 
 def test_detail_favorite_icon_toggles_and_stays_synchronized(catalogue_app):

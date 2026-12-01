@@ -15,12 +15,18 @@ from components.cards import empty_cart
 from components.navigation import customer_sidebar, require_role
 from components.commerce import COMMERCE_CSS, product_card, product_details
 from components.theme import apply_theme, page_header
-from constants import MIN_WHOLESALE_ORDER_KG
 from services.order_service import list_products, product_categories
 from services.product_service import get_product
 from services.favorites_service import list_favorite_product_ids, set_favorite
 from services.payment_service import checkout_summary
 from constants import ROLES
+from services.quantity_service import (
+    MIN_ORDER_QUANTITY_KG,
+    ORDER_QUANTITY_ERROR,
+    normalize_order_quantity,
+    valid_order_quantity,
+    validate_quantity_for_stock,
+)
 
 
 bootstrap_app()
@@ -39,31 +45,56 @@ if "cart" not in st.session_state:
 def _catalogue_products(search: str, category: str) -> list[dict]:
     """Return only seafood that a customer can order right now.
 
-    Products marked Unavailable, out of stock, or below AquaLoad's 10 kg
-    wholesale minimum remain hidden until staff replenishes and enables them.
+    Products marked Unavailable or with less than the 0.5 kg minimum in stock
+    remain hidden until staff replenishes and enables them.
     """
     return [
         product
         for product in list_products(search, category, "Available")
-        if float(product.get("stock_quantity") or 0) >= MIN_WHOLESALE_ORDER_KG
+        if float(product.get("stock_quantity") or 0) >= float(MIN_ORDER_QUANTITY_KG)
     ]
 
 
 def _change_cart_quantity(product_id: int) -> None:
-    quantity = float(st.session_state[f"cart_popover_quantity_{product_id}"])
-    if _cart_quantity_available(product_id, quantity):
-        st.session_state.cart[product_id] = quantity
-        st.session_state[f"cart_quantity_{product_id}"] = quantity
+    quantity_key = f"cart_popover_quantity_{product_id}"
+    errors = st.session_state.setdefault("cart_quantity_errors", {})
+    quantity = normalize_order_quantity(st.session_state.get(quantity_key))
+    if quantity is None:
+        errors[product_id] = ORDER_QUANTITY_ERROR
+        return
+    available, message = _cart_quantity_available(product_id, quantity)
+    if not available:
+        errors[product_id] = message
+        return
+    st.session_state.cart[product_id] = quantity
+    st.session_state[quantity_key] = quantity
+    st.session_state[f"_cart_popover_quantity_sync_{product_id}"] = quantity
+    st.session_state[f"cart_quantity_{product_id}"] = quantity
+    st.session_state[f"_cart_quantity_detail_sync_{product_id}"] = quantity
+    errors.pop(product_id, None)
 
 
 def _add_product_to_cart(product_id: int, product_name: str) -> None:
-    quantity = float(st.session_state[f"cart_quantity_{product_id}"])
-    if _cart_quantity_available(product_id, quantity):
-        verb = "quantity updated" if product_id in st.session_state.cart else "added to cart"
-        st.session_state.catalogue_feedback = f"{product_name} {verb}."
-        st.session_state.cart[product_id] = quantity
-        st.session_state[f"cart_popover_quantity_{product_id}"] = quantity
-        st.session_state.pop("selected_seafood_id", None)
+    quantity_key = f"cart_quantity_{product_id}"
+    quantity = normalize_order_quantity(st.session_state.get(quantity_key))
+    if quantity is None:
+        st.session_state.detail_quantity_error = ORDER_QUANTITY_ERROR
+        return
+    available, message = _cart_quantity_available(product_id, quantity, from_detail=True)
+    if not available:
+        st.session_state.detail_quantity_error = message
+        return
+    verb = "quantity updated" if product_id in st.session_state.cart else "added to cart"
+    st.session_state.catalogue_feedback = f"{product_name} {verb}."
+    st.session_state.cart[product_id] = quantity
+    st.session_state[quantity_key] = quantity
+    st.session_state[f"_cart_quantity_detail_sync_{product_id}"] = quantity
+    popover_key = f"cart_popover_quantity_{product_id}"
+    st.session_state[popover_key] = quantity
+    st.session_state[f"_cart_popover_quantity_sync_{product_id}"] = quantity
+    st.session_state.setdefault("cart_quantity_errors", {}).pop(product_id, None)
+    st.session_state.pop("detail_quantity_error", None)
+    st.session_state.pop("selected_seafood_id", None)
 
 
 def _open_product_details(product_id: int) -> None:
@@ -96,20 +127,26 @@ def _toggle_favorites_filter() -> None:
     )
 
 
-def _cart_quantity_available(product_id, quantity):
-    """Recheck stock at the action boundary, without fetching product images."""
-    from math import isfinite
-    if not isfinite(quantity) or quantity < MIN_WHOLESALE_ORDER_KG:
-        st.session_state.catalogue_error = f"Choose at least {MIN_WHOLESALE_ORDER_KG:g} kg."
-        return False
-    lines = checkout_summary([(product_id, quantity)])["items"]
-    if not lines or lines[0]["availability_status"] != "Available":
-        st.session_state.catalogue_error = "This seafood is no longer available."
-        return False
-    if quantity > lines[0]["stock_quantity"]:
-        st.session_state.catalogue_error = f"Only {lines[0]['stock_quantity']:g} kg of {lines[0]['product_name']} remains. Reduce the quantity."
-        return False
-    return True
+def _cart_quantity_available(product_id, quantity, *, from_detail=False):
+    """Validate against the fresh stock snapshot already loaded for this view.
+
+    The cart summary is refreshed once on each fragment render and the payment
+    transaction performs a final row-locked check. Reusing this snapshot avoids
+    a second database round trip for every +/- click.
+    """
+    if from_detail:
+        snapshot = st.session_state.get("_product_stock_snapshot", {}).get(int(product_id))
+    else:
+        snapshot = st.session_state.get("_cart_stock_snapshot", {}).get(int(product_id))
+    if not snapshot:
+        return False, "Stock could not be confirmed. Refresh the catalogue and try again."
+    normalized, message = validate_quantity_for_stock(
+        quantity,
+        snapshot.get("stock_quantity"),
+        snapshot.get("availability_status"),
+        snapshot.get("product_name") or "This seafood",
+    )
+    return (normalized is not None), message or ""
 
 
 @st.fragment
@@ -135,45 +172,81 @@ def ordering_workspace() -> None:
                 use_container_width=True,
             )
     with cart_action:
-        cart_summary = checkout_summary(list(st.session_state.cart.items()))
+        cart_summary_error = None
+        try:
+            cart_summary = checkout_summary(list(st.session_state.cart.items()))
+        except Exception:
+            cart_summary = {"items": [], "total_weight_kg": 0, "total_amount": 0}
+            cart_summary_error = "Your cart could not be refreshed. Check your connection and try again."
+        stock_snapshot = {}
+        for line in cart_summary["items"]:
+            product_id = int(line["product_id"])
+            stock_snapshot[product_id] = {
+                "product_name": line["product_name"],
+                "stock_quantity": line["stock_quantity"],
+                "availability_status": line["availability_status"],
+            }
+        st.session_state._cart_stock_snapshot = stock_snapshot
         with st.popover(f"Cart ({len(cart_summary['items'])})", icon=":material/shopping_cart:", help="Review cart", use_container_width=True):
             with st.container(key="cart_panel"):
                 st.subheader("Your Cart", anchor=False)
-                if not cart_summary["items"]:
+                if cart_summary_error:
+                    st.error(cart_summary_error)
+                elif not cart_summary["items"]:
                     empty_cart()
                 else:
                     for line in cart_summary["items"]:
+                        product_id = int(line["product_id"])
+                        line_quantity = float(line["quantity"])
+                        line_stock = float(line["stock_quantity"])
+                        quantity_errors = st.session_state.setdefault("cart_quantity_errors", {})
+                        if line["availability_status"] != "Available":
+                            quantity_errors[product_id] = "This seafood is no longer available. Remove it or wait until it is available again."
+                        elif line_quantity > line_stock + 1e-9:
+                            quantity_errors[product_id] = f"Only {line_stock:g} kg of {line['product_name']} remains. Reduce the quantity before checkout."
+                        elif str(quantity_errors.get(product_id, "")).startswith("Only "):
+                            quantity_errors.pop(product_id, None)
                         with st.container(key=f"cart_line_{line['product_id']}"):
                             st.html(f'<div class="aq-cart-line-title"><strong>{escape(line["product_name"])}</strong><strong>RM {line["line_total"]:,.2f}</strong></div>')
                             st.caption(f"RM {line['unit_price']:,.2f} / {line['unit']} · {line['quantity']:g} {line['unit']} · Subtotal RM {line['line_total']:,.2f}")
                             quantity_col, remove_col = st.columns([5, .75], vertical_alignment="bottom")
                             with quantity_col:
                                 quantity_key = f"cart_popover_quantity_{line['product_id']}"
-                                if quantity_key not in st.session_state:
-                                    st.session_state[quantity_key] = max(
-                                        MIN_WHOLESALE_ORDER_KG,
-                                        min(float(line["quantity"]), float(line["stock_quantity"])),
-                                    )
+                                sync_key = f"_cart_popover_quantity_sync_{line['product_id']}"
+                                if quantity_key not in st.session_state or st.session_state.get(sync_key) != line_quantity:
+                                    st.session_state[quantity_key] = line_quantity
+                                    st.session_state[sync_key] = line_quantity
                                 st.number_input(
-                                    f"Quantity for {line['product_name']} ({line['unit']})", min_value=MIN_WHOLESALE_ORDER_KG,
-                                    max_value=max(MIN_WHOLESALE_ORDER_KG, float(line["stock_quantity"])),
-                                    step=1.0, key=quantity_key,
+                                    f"Quantity for {line['product_name']} ({line['unit']})", min_value=0.0,
+                                    max_value=max(float(MIN_ORDER_QUANTITY_KG), line_stock, line_quantity),
+                                    step=float(MIN_ORDER_QUANTITY_KG), format="%.1f", key=quantity_key,
                                     on_change=_change_cart_quantity, args=(line["product_id"],),
                                 )
+                                if quantity_errors.get(product_id):
+                                    st.error(quantity_errors[product_id])
                             with remove_col:
                                 if st.button(":material/delete:", key=f"remove_cart_item_{line['product_id']}", help=f"Remove {line['product_name']} from cart", type="tertiary"):
                                     st.session_state.cart.pop(line["product_id"], None)
                                     st.session_state.pop(f"cart_popover_quantity_{line['product_id']}", None)
+                                    st.session_state.pop(f"_cart_popover_quantity_sync_{line['product_id']}", None)
                                     st.session_state.pop(f"cart_quantity_{line['product_id']}", None)
+                                    st.session_state.pop(f"_cart_quantity_detail_sync_{line['product_id']}", None)
+                                    st.session_state.setdefault("cart_quantity_errors", {}).pop(product_id, None)
                                     st.session_state.catalogue_feedback = f"{line['product_name']} removed from cart."
                                     st.rerun(scope="fragment")
                     st.html(f"""<div class="aq-cart-totals"><strong>Total seafood weight</strong><div>{cart_summary['total_weight_kg']:g} kg</div><div class="aq-cart-total-amount">RM {cart_summary['total_amount']:,.2f}</div></div>""")
                     if st.button("Proceed to payment", type="primary", use_container_width=True, key="cart_proceed_payment"):
-                        invalid = [line for line in cart_summary["items"] if line["availability_status"] != "Available" or line["quantity"] < MIN_WHOLESALE_ORDER_KG or line["quantity"] > line["stock_quantity"] + 1e-9]
-                        if invalid:
-                            st.error("One or more cart items are no longer available. Review their quantity before payment.")
+                        invalid = [line for line in cart_summary["items"] if line["availability_status"] != "Available" or not valid_order_quantity(line["quantity"]) or line["quantity"] > line["stock_quantity"] + 1e-9]
+                        if cart_summary_error:
+                            st.error(cart_summary_error)
+                        elif invalid or st.session_state.get("cart_quantity_errors"):
+                            st.error("Resolve the highlighted quantity or stock issues before payment.")
                         else:
                             st.session_state.checkout_cart = list(st.session_state.cart.items())
+                            # Refresh prices, stock and collection points even when
+                            # a previous checkout had the same item/quantity tuple.
+                            for key in ("checkout_fingerprint", "checkout_snapshot", "checkout_token", "checkout_points"):
+                                st.session_state.pop(key, None)
                             st.switch_page("pages/payment.py")
 
     if message := st.session_state.pop("catalogue_feedback", None):
@@ -190,8 +263,14 @@ def ordering_workspace() -> None:
             selected = get_product(int(selected_id))
         except (TypeError, ValueError):
             selected = None
+        if selected is not None:
+            st.session_state.setdefault("_product_stock_snapshot", {})[int(selected_id)] = {
+                "product_name": selected.get("product_name"),
+                "stock_quantity": selected.get("stock_quantity"),
+                "availability_status": selected.get("availability_status"),
+            }
         if (selected is None or selected.get("availability_status") != "Available"
-                or float(selected.get("stock_quantity") or 0) < MIN_WHOLESALE_ORDER_KG):
+                or float(selected.get("stock_quantity") or 0) < float(MIN_ORDER_QUANTITY_KG)):
             st.error("This seafood is no longer available. Return to the catalogue to choose another item.")
             st.button("Back to Catalogue", on_click=_back_to_catalogue, key="back_to_catalogue_unavailable")
             return

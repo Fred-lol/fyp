@@ -8,7 +8,6 @@ from database.schema import initialize_schema
 from constants import (
     EDITABLE_ORDER_STATUSES,
     CANCELLABLE_ORDER_STATUSES,
-    MIN_WHOLESALE_ORDER_KG,
     OPTIMIZATION_ELIGIBLE_STATUSES,
     ORDER_STATUS_TRANSITIONS,
 )
@@ -19,6 +18,10 @@ from services.collection_point_service import (
     is_local_kuala_perlis_pickup,
 )
 from services.box_service import list_box_inventory
+from services.quantity_service import (
+    ORDER_QUANTITY_ERROR,
+    normalize_order_quantity,
+)
 
 
 def list_products(search="", category="All", availability="Available"):
@@ -73,20 +76,16 @@ def place_order(customer_id, items, collection_point_id=None, *, _connection=Non
     initialize_schema()
     requested = {}
     for product_id, quantity in items:
-        try:
-            quantity = float(quantity)
-        except (TypeError, ValueError):
-            return False, "Enter a valid seafood quantity.", None
-        if not isfinite(quantity) or quantity <= 0:
-            return False, "Seafood quantities must be positive finite numbers.", None
-        if quantity > 0:
-            product_id = int(product_id)
-            requested[product_id] = requested.get(product_id, 0.0) + quantity
+        quantity = normalize_order_quantity(quantity, allow_zero=True)
+        if quantity is None:
+            return False, ORDER_QUANTITY_ERROR, None
+        if quantity == 0:
+            continue
+        product_id = int(product_id)
+        requested[product_id] = requested.get(product_id, 0.0) + quantity
     clean_items = list(requested.items())
     if not clean_items:
         return False, "Select at least one seafood item.", None
-    if any(quantity < MIN_WHOLESALE_ORDER_KG for _, quantity in clean_items):
-        return False, f"Each seafood product must be ordered in quantities of at least {MIN_WHOLESALE_ORDER_KG:g} kg.", None
 
     selected_point_id = None
     if collection_point_id is not None:
@@ -322,10 +321,19 @@ def update_customer_order(order_id, customer_id, quantities):
         return False, "Paid orders are locked. You may cancel before the seafood is loaded for delivery."
 
     current = {item["order_item_id"]: item for item in order["items"]}
-    proposed = {
-        oid: max(0.0, float(quantities.get(oid, item["quantity"])))
-        for oid, item in current.items()
-    }
+    proposed = {}
+    for order_item_id, item in current.items():
+        raw_quantity = quantities.get(order_item_id, item["quantity"])
+        try:
+            if abs(float(raw_quantity) - float(item["quantity"])) < 1e-9:
+                quantity = float(item["quantity"])
+            else:
+                quantity = normalize_order_quantity(raw_quantity, allow_zero=True)
+        except (TypeError, ValueError, OverflowError):
+            quantity = None
+        if quantity is None:
+            return False, ORDER_QUANTITY_ERROR + " Enter 0 only to remove an item."
+        proposed[order_item_id] = quantity
     if not any(qty > 0 for qty in proposed.values()):
         return False, "An order must contain at least one item."
 

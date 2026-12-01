@@ -18,7 +18,8 @@ BOX_STATUSES = ["Active", "Inactive"]
 PRODUCT_STATUSES = ["Available", "Unavailable"]
 THEME_PREFERENCES = ["System", "Light", "Dark"]
 LOW_STOCK_THRESHOLD = 10.0
-MIN_WHOLESALE_ORDER_KG = 10.0
+MIN_WHOLESALE_ORDER_KG = 0.5
+SEAFOOD_ORDER_STEP_KG = 0.5
 
 # Controlled seafood data prevents inconsistent free-text categories.
 SEAFOOD_CATEGORIES = [

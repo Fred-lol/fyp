@@ -17,6 +17,10 @@ from services.payment_service import (MALAYSIAN_BANKS, MALAYSIAN_EWALLETS, PAYME
     checkout_summary, complete_demo_payment, validate_payment_details)
 from services.collection_point_service import list_collection_points
 from services.auth_service import get_user
+from services.quantity_service import (
+    ORDER_QUANTITY_ERROR,
+    valid_order_quantity,
+)
 
 bootstrap_app()
 st.set_page_config(page_title="Checkout | AquaLoad", page_icon="AquaLoad.png", layout="wide")
@@ -76,6 +80,13 @@ def submit_demo_order(cart, point_id, method, details, total):
             st.session_state.payment_success_pending = order_id
         else:
             st.session_state.payment_errors = {'form':message}
+            # A stock or price change can invalidate the displayed snapshot.
+            # Refresh it after the server rejects the stale checkout so the
+            # customer sees the current quantities, availability and total.
+            try:
+                st.session_state.checkout_snapshot = checkout_summary(cart)
+            except Exception:
+                pass
     except Exception:
         # Do not expose connection details or discard the idempotency token:
         # retrying after an uncertain response must recover the same order.
@@ -99,7 +110,7 @@ def choose_payment_method(method):
             st.session_state.pop(key, None)
 
 
-def render_payment(cart, point_id, total):
+def render_payment(cart, point_id, total, *, can_submit=True):
     labels = {
         'Credit / Debit Card': ('card', ':material/credit_card:', 'Credit / Debit Card'),
         'Online Banking (FPX)': ('fpx', ':material/account_balance:', 'FPX Online Banking'),
@@ -166,7 +177,7 @@ def render_payment(cart, point_id, total):
             field_error(errors, 'mobile')
         st.html(f'<div class="aq-checkout-total"><span>Order total</span><strong>RM {total:,.2f}</strong></div>')
         field_error(errors, 'form')
-        submitted = st.form_submit_button('Place Order', type='primary', width='stretch', disabled=st.session_state.get('checkout_busy', False))
+        submitted = st.form_submit_button('Place Order', type='primary', width='stretch', disabled=st.session_state.get('checkout_busy', False) or not can_submit)
     # st.iframe expects a URL; it does not execute a supplied script. Execute
     # the trusted, static guard in the page containing the actual inputs.
     st.html(numeric_payment_input_guard(), unsafe_allow_javascript=True)
@@ -181,17 +192,28 @@ def render_payment(cart, point_id, total):
         st.rerun()
 
 
-cart = st.session_state.get('checkout_cart')
+session_cart = st.session_state.get('cart')
+cart = list(session_cart.items()) if isinstance(session_cart, dict) else st.session_state.get('checkout_cart')
 if not cart:
     empty_cart(checkout=True)
     st.stop()
+st.session_state.checkout_cart = list(cart)
 # Keep display-only data within this customer's session. Method changes do not
 # fetch products/images again. Submission always validates fresh locked records.
-fingerprint = (st.session_state.user_id, tuple((int(pid),float(qty)) for pid,qty in cart))
+try:
+    fingerprint_items = tuple(sorted((int(pid), float(qty)) for pid, qty in cart))
+except (TypeError, ValueError, OverflowError):
+    st.error("Your cart contains an invalid quantity. Return to the catalogue and correct it before checkout.")
+    st.stop()
+fingerprint = (st.session_state.user_id, fingerprint_items)
 if st.session_state.get('checkout_fingerprint') != fingerprint:
     st.session_state.checkout_fingerprint = fingerprint
     st.session_state.checkout_token = str(uuid4())
-    st.session_state.checkout_snapshot = checkout_summary(cart)
+    try:
+        st.session_state.checkout_snapshot = checkout_summary(cart)
+    except Exception:
+        st.error("Your order could not be refreshed. Check your connection and try again.")
+        st.stop()
     customer = get_user(st.session_state.user_id) or {}
     points = list_collection_points('Available')
     if (customer.get('state') or '').strip() == 'Perlis':
@@ -199,9 +221,19 @@ if st.session_state.get('checkout_fingerprint') != fingerprint:
     st.session_state.checkout_points = points
     st.session_state.payment_errors = {}
 summary = st.session_state.checkout_snapshot
-if not summary['items']:
+if not summary['items'] or len(summary['items']) != len(cart):
     st.error('Your cart is no longer available. Return to the catalogue to choose seafood.')
     st.stop()
+cart_issues = []
+for line in summary["items"]:
+    if not valid_order_quantity(line["quantity"]):
+        cart_issues.append(f"{line['product_name']}: {ORDER_QUANTITY_ERROR}")
+    elif line["availability_status"] != "Available":
+        cart_issues.append(f"{line['product_name']} is no longer available.")
+    elif line["quantity"] > line["stock_quantity"] + 1e-9:
+        cart_issues.append(f"Only {line['stock_quantity']:g} kg of {line['product_name']} remains.")
+if cart_issues:
+    st.error(" ".join(cart_issues))
 if order_id := st.session_state.pop('payment_success_pending', None):
     st.session_state.last_paid_order_id = order_id
     st.session_state.checkout_cart = None
@@ -219,7 +251,7 @@ with left:
     with st.container(key='checkout_summary'):
         st.subheader('Your order', anchor=False)
         for line in summary['items']:
-            st.html(f'<div class="aq-checkout-line"><div><strong>{escape(line["product_name"])}</strong><br><small>{line["quantity"]:g} kg &times; RM {line["unit_price"]:,.2f} / kg</small></div><strong>RM {line["line_total"]:,.2f}</strong></div>')
+            st.html(f'<div class="aq-checkout-line"><div><strong>{escape(line["product_name"])}</strong><br><small>{line["quantity"]:.1f} kg &times; RM {line["unit_price"]:,.2f} / kg</small></div><strong>RM {line["line_total"]:,.2f}</strong></div>')
         st.html(f'<div class="aq-checkout-total"><span>{summary["total_weight_kg"]:g} kg total</span><strong>RM {summary["total_amount"]:,.2f}</strong></div>')
         point_id = st.selectbox('Collection point', list(point_map), index=None, placeholder='Select your collection point', key='payment_point_id', format_func=lambda pid: f'{point_map[pid]["point_name"]} - {point_map[pid]["state"]}')
         field_error(st.session_state.get('payment_errors',{}), 'collection_point')
@@ -230,4 +262,4 @@ with left:
             st.info(f'Self-pickup at {point["point_name"]}. No lorry delivery is needed.' if point['state']=='Perlis' else f'Collect at {point["point_name"]}. Staff will arrange delivery to this collection point.')
 with right:
     with st.container(key='checkout_payment'):
-        render_payment(cart, point_id, summary['total_amount'])
+        render_payment(cart, point_id, summary['total_amount'], can_submit=not cart_issues)

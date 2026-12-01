@@ -10,14 +10,17 @@ def test_checkout_ui_validation_and_single_summary(monkeypatch, method):
     import services.collection_point_service as points
     import services.auth_service as auth
     import streamlit as st
-    calls={'summary':0,'submit':0,'navigation':[]}
+    calls={'summary':0,'summary_items':[],'submit':0,'navigation':[]}
     monkeypatch.setattr(bootstrap,'bootstrap_app',lambda:None)
     monkeypatch.setattr(nav,'customer_sidebar',lambda:None)
     monkeypatch.setattr(auth,'get_user',lambda uid:{'state':'Perlis'})
     monkeypatch.setattr(points,'list_collection_points',lambda status:[{'collection_point_id':1,'point_name':'LKIM Kuala Perlis','state':'Perlis'}])
     def summary(items):
         calls['summary']+=1
-        return {'items':[{'product_name':'Fish','quantity':10,'unit_price':20,'line_total':200}],'total_weight_kg':10,'total_amount':200}
+        items=list(items)
+        calls['summary_items'].append(items)
+        quantity=float(items[0][1]) if items else 0
+        return {'items':[{'product_id':1,'product_name':'Fish','quantity':quantity,'unit_price':20,'line_total':quantity*20,'stock_quantity':100,'availability_status':'Available'}] if items else [],'total_weight_kg':quantity,'total_amount':quantity*20}
     monkeypatch.setattr(payment,'checkout_summary',summary)
     def submit(*args,**kwargs):
         assert not payment.validate_payment_details(args[2],args[3])
@@ -69,3 +72,39 @@ def test_checkout_ui_validation_and_single_summary(monkeypatch, method):
     assert calls['submit']==1 and calls['summary']==1
     assert calls['navigation']==['pages/payment_success.py']
     assert app.session_state['cart']=={}
+
+
+def test_checkout_uses_current_cart_instead_of_stale_checkout_copy(monkeypatch):
+    import bootstrap
+    import components.navigation as nav
+    import services.payment_service as payment
+    import services.collection_point_service as points
+    import services.auth_service as auth
+    import streamlit as st
+    from pathlib import Path
+    from streamlit.testing.v1 import AppTest
+
+    monkeypatch.setattr(bootstrap,'bootstrap_app',lambda:None)
+    monkeypatch.setattr(nav,'customer_sidebar',lambda:None)
+    monkeypatch.setattr(auth,'get_user',lambda uid:{'state':'Perlis'})
+    monkeypatch.setattr(points,'list_collection_points',lambda status:[{'collection_point_id':1,'point_name':'LKIM Kuala Perlis','state':'Perlis'}])
+    queried=[]
+    def summary(items):
+        items=list(items)
+        queried.append(items)
+        quantity=float(items[0][1]) if items else 0
+        return {'items':[{'product_id':1,'product_name':'Fish','quantity':quantity,'unit_price':20,'line_total':quantity*20,'stock_quantity':100,'availability_status':'Available'}] if items else [],'total_weight_kg':quantity,'total_amount':quantity*20}
+    monkeypatch.setattr(payment,'checkout_summary',summary)
+    monkeypatch.setattr(st,'switch_page',lambda page:None)
+    app=AppTest.from_file(Path('pages/payment.py').resolve())
+    app.session_state['user_id']=1
+    app.session_state['cart']={1:1.5}
+    app.session_state['checkout_cart']=[(1,10.0)]
+    app.run()
+
+    assert not app.exception
+    assert app.session_state['checkout_cart']==[(1,1.5)]
+    assert app.session_state['checkout_snapshot']['items'][0]['quantity']==1.5
+    assert app.session_state['checkout_snapshot']['items'][0]['line_total']==30.0
+    assert app.session_state['checkout_snapshot']['total_amount']==30.0
+    assert queried==[[(1,1.5)]]

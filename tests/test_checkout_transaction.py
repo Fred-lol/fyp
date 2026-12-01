@@ -63,12 +63,25 @@ def test_real_demo_order_and_retry(checkout_db,method,details):
     assert row['amount']==200 and row['payment_status']=='Simulated'
     assert checkout_db.execute('SELECT collection_assignment FROM seafood_orders').fetchone()['collection_assignment']=='Local Pickup'
 
-@pytest.mark.parametrize('cart,point',[([],1), ([(1,101)],1), ([(1,9)],1), ([(1,10)],999), ([(999,10)],1)])
+@pytest.mark.parametrize('cart,point',[([],1), ([(1,101)],1), ([(1,0.25)],1), ([(1,0.3)],1), ([(1,10)],999), ([(999,10)],1)])
 def test_rejected_order_has_no_writes(checkout_db,cart,point):
     result=payments.complete_demo_payment(1,cart,'DuitNow Mobile Number',{'mobile':'0123456789'},point,submission_key=str(uuid4()))
     assert not result[0]
     assert checkout_db.execute('SELECT count(*) AS n FROM seafood_orders').fetchone()['n']==0
     assert checkout_db.execute('SELECT stock_quantity FROM seafood_products').fetchone()['stock_quantity']==100
+
+
+def test_half_kilogram_order_saves_matching_amount_and_stock(checkout_db):
+    result = payments.complete_demo_payment(
+        1, [(1, 0.5)], 'DuitNow Mobile Number', {'mobile':'0123456789'}, 1,
+        submission_key=str(uuid4()), expected_total=10.00,
+    )
+    assert result[0]
+    order_item = checkout_db.execute('SELECT quantity FROM order_items').fetchone()
+    payment = checkout_db.execute('SELECT amount FROM payments').fetchone()
+    assert order_item['quantity'] == 0.5
+    assert payment['amount'] == 10.00
+    assert checkout_db.execute('SELECT stock_quantity FROM seafood_products').fetchone()['stock_quantity'] == 99.5
 
 
 def test_stale_checkout_total_does_not_create_order_or_reserve_stock(checkout_db):

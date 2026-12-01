@@ -77,7 +77,8 @@ for o in orders:
                     f"{item['product_name']} ({item['unit']})",
                     min_value=0.0,
                     value=float(item['quantity']),
-                    step=1.0,
+                    step=0.5,
+                    format="%.1f",
                     key=f"edit_{o['order_id']}_{item['order_item_id']}",
                 )
             else:

@@ -5,7 +5,8 @@ import streamlit as st
 
 from components.display import display_optional
 from components.seafood_images import seafood_card_image
-from constants import LOW_STOCK_THRESHOLD, MIN_WHOLESALE_ORDER_KG
+from constants import LOW_STOCK_THRESHOLD
+from services.quantity_service import MIN_ORDER_QUANTITY_KG
 
 
 COMMERCE_CSS = """
@@ -84,11 +85,11 @@ def product_details(product, project_dir, on_add, *, is_favorite=False, on_favor
     price = float(product.get("unit_price") or 0)
     product_id = int(product["product_id"])
     quantity_key = f"cart_quantity_{product_id}"
-    if quantity_key not in st.session_state:
-        st.session_state[quantity_key] = min(
-            max(float(st.session_state.cart.get(product_id, MIN_WHOLESALE_ORDER_KG)), MIN_WHOLESALE_ORDER_KG),
-            stock,
-        )
+    sync_key = f"_cart_quantity_detail_sync_{product_id}"
+    cart_quantity = float(st.session_state.cart.get(product_id, MIN_ORDER_QUANTITY_KG))
+    if quantity_key not in st.session_state or st.session_state.get(sync_key) != cart_quantity:
+        st.session_state[quantity_key] = cart_quantity
+        st.session_state[sync_key] = cart_quantity
 
     image_col, info_col = st.columns([1, 1], gap="large", vertical_alignment="top")
     with image_col:
@@ -110,15 +111,21 @@ def product_details(product, project_dir, on_add, *, is_favorite=False, on_favor
             f'<p class="aq-detail-description">{escape(str(display_optional(product.get("description"))))}</p>'
             f'<div class="aq-detail-price">RM {price:,.2f} / {unit}</div>'
             f'<div class="aq-detail-stock">{stock:g} {unit} available</div>'
-            f'<p>Minimum order: {MIN_WHOLESALE_ORDER_KG:g} {unit}</p>'
+            f'<p>Minimum order: {MIN_ORDER_QUANTITY_KG:g} {unit}</p>'
         )
         quantity = st.number_input(
             f"Quantity ({unit})",
-            min_value=MIN_WHOLESALE_ORDER_KG,
-            max_value=stock,
-            step=1.0,
+            # Keep zero available in the widget so invalid entries can be
+            # retained and reported inline; Add to Cart enforces the 0.5 kg rule.
+            min_value=0.0,
+            max_value=max(stock, cart_quantity),
+            step=float(MIN_ORDER_QUANTITY_KG),
+            format="%.1f",
             key=quantity_key,
+            on_change=lambda: st.session_state.pop("detail_quantity_error", None),
         )
+        if error := st.session_state.get("detail_quantity_error"):
+            st.error(error)
         st.html(f'<div class="aq-detail-subtotal">Subtotal: RM {float(quantity) * price:,.2f}</div>')
         st.button(
             "Add to Cart",
