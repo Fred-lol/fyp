@@ -4,6 +4,7 @@ from pathlib import Path
 
 import streamlit as st
 
+
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 if str(PROJECT_DIR) not in sys.path:
     sys.path.insert(0, str(PROJECT_DIR))
@@ -40,14 +41,15 @@ if submitted:
         else:
             start_authenticated_session(email, user)
 
-first, second, third = st.columns(3)
-with first:
-    if st.button("Create customer account", use_container_width=True):
-        st.switch_page("pages/register.py")
-with second:
-    if st.button("Forgot password", use_container_width=True):
-        st.switch_page("pages/forgot_password.py")
-with third:
-    st.link_button("Back to homepage", "/", use_container_width=True)
+with st.container(key="customer_login_secondary_actions"):
+    first, second, third = st.columns(3)
+    with first:
+        if st.button("Create customer account", use_container_width=True):
+            st.switch_page("pages/register.py")
+    with second:
+        if st.button("Forgot password", use_container_width=True):
+            st.switch_page("pages/forgot_password.py")
+    with third:
+        st.link_button("Back to homepage", "/", use_container_width=True)
 
 st.info("Are you an AquaLoad staff member? Use [Staff Login](/staff_login) to access warehouse and loading operations.")

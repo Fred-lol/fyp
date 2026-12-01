@@ -16,7 +16,8 @@ header[data-testid="stHeader"],[data-testid="stSidebar"]{display:none!important}
 .aq-title{margin:0;color:#0b3958;font-size:clamp(30px,4vw,40px);font-weight:800;line-height:1.15;letter-spacing:-1px}
 .aq-description{margin:9px auto 15px;color:#567184;font-size:14px;line-height:1.5}
 .stButton,.stLinkButton{width:100%}
-.stButton button,.stLinkButton a{width:100%;min-height:44px;padding:7px 10px;border:1px solid #cadce4!important;border-radius:10px!important;color:#28516a!important;background:#fff!important;font-size:12px!important;font-weight:700!important;white-space:normal;line-height:1.25;text-align:center}
+.stButton button,.stLinkButton a{box-sizing:border-box;width:100%;height:auto!important;min-height:44px;padding:7px 10px;border:1px solid #cadce4!important;border-radius:10px!important;color:#28516a!important;background:#fff!important;font-size:12px!important;font-weight:700!important;white-space:normal!important;text-overflow:clip!important;overflow:visible!important;overflow-wrap:anywhere!important;line-height:1.25;text-align:center}
+.stButton button :is(p,span,div),.stLinkButton a :is(p,span,div){max-width:100%!important;white-space:normal!important;text-overflow:clip!important;overflow:visible!important;overflow-wrap:anywhere!important;word-break:normal!important;line-height:1.25!important}
 .stButton button:hover,.stLinkButton a:hover{border-color:#83cbd0!important;color:#007780!important;background:#f4fbfb!important}
 [data-testid="stForm"]{box-sizing:border-box;width:100%;margin:0;padding:22px 24px;border:1px solid #d6e4e9!important;border-radius:18px!important;background:#fff!important;box-shadow:0 12px 32px rgba(9,54,75,.07)}
 .stTextInput label{color:#284c63!important;font-size:13px!important;font-weight:700!important}
@@ -27,7 +28,7 @@ header[data-testid="stHeader"],[data-testid="stSidebar"]{display:none!important}
 [data-testid="stFormSubmitButton"] button{min-height:50px!important;margin-top:4px;border:none!important;border-radius:11px!important;color:#fff!important;background:linear-gradient(135deg,#087ead,#087f86)!important;font-size:15px!important;font-weight:800!important}
 [data-testid="stFormSubmitButton"] button *{color:#fff!important}
 [data-testid="stAlert"]{box-sizing:border-box;max-width:100%;margin:0 auto}
-@media(max-width:600px){[data-testid="stMainBlockContainer"],.block-container{padding:14px 16px 22px!important}.aq-login-logo{width:110px;height:110px}.aq-description{font-size:13px}[data-testid="stForm"]{padding:18px 16px}.stButton button,.stLinkButton a{font-size:11px!important}}
+@media(max-width:600px){[data-testid="stMainBlockContainer"],.block-container{padding:14px 16px 22px!important}.aq-login-logo{width:110px;height:110px}.aq-description{font-size:13px}[data-testid="stForm"]{padding:18px 16px}.st-key-customer_login_secondary_actions [data-testid="stHorizontalBlock"]{display:grid!important;grid-template-columns:repeat(2,minmax(0,1fr))!important;gap:8px!important;align-items:stretch!important}.st-key-customer_login_secondary_actions [data-testid="stColumn"]{box-sizing:border-box!important;width:auto!important;min-width:0!important;flex:none!important;padding:0!important}.st-key-customer_login_secondary_actions [data-testid="stColumn"]:first-child{grid-column:1/-1}.stButton button,.stLinkButton a{font-size:12px!important}}
 </style>
 """
 

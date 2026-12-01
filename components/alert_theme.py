@@ -48,6 +48,114 @@ UI_FOUNDATION_CSS = r"""
 }
 """
 
+# Streamlit widgets can apply fixed heights and no-wrap rules to their inner
+# labels. Keep labels readable across narrow columns by allowing the widget to
+# grow naturally instead of clipping or ellipsizing its content.
+TEXT_FIT_CSS = r"""
+/* Buttons, links, tabs and navigation labels must remain fully readable. */
+[data-testid="stMain"] .stButton > button,
+[data-testid="stMain"] .stFormSubmitButton > button,
+[data-testid="stMain"] .stDownloadButton > button,
+[data-testid="stMain"] .stLinkButton > a,
+[data-testid="stMain"] button[data-testid="stPopoverButton"],
+[data-testid="stMain"] [data-testid="stSegmentedControl"] button {
+  box-sizing:border-box!important;
+  min-width:0!important;
+  height:auto!important;
+  white-space:normal!important;
+  text-overflow:clip!important;
+  overflow:visible!important;
+  overflow-wrap:anywhere!important;
+  line-height:1.3!important;
+  text-align:center;
+}
+[data-testid="stMain"] .stButton > button :is(p,span,div),
+[data-testid="stMain"] .stFormSubmitButton > button :is(p,span,div),
+[data-testid="stMain"] .stDownloadButton > button :is(p,span,div),
+[data-testid="stMain"] .stLinkButton > a :is(p,span,div),
+[data-testid="stMain"] button[data-testid="stPopoverButton"] :is(p,span,div),
+[data-testid="stMain"] [data-testid="stSegmentedControl"] button :is(p,span,div) {
+  max-width:100%!important;
+  white-space:normal!important;
+  text-overflow:clip!important;
+  overflow:visible!important;
+  overflow-wrap:anywhere!important;
+  word-break:normal!important;
+  line-height:1.3!important;
+}
+[data-testid="stMain"] [data-testid="stTabs"] :is([data-baseweb="tab"],[role="tab"]) {
+  box-sizing:border-box!important;
+  min-width:0!important;
+  height:auto!important;
+  min-height:42px!important;
+  padding-top:6px!important;
+  padding-bottom:6px!important;
+  white-space:normal!important;
+  text-overflow:clip!important;
+  overflow:visible!important;
+  overflow-wrap:anywhere!important;
+  text-align:center;
+}
+[data-testid="stMain"] [data-testid="stTabs"] :is([data-baseweb="tab"],[role="tab"]) :is(p,span,div) {
+  max-width:100%!important;
+  white-space:normal!important;
+  text-overflow:clip!important;
+  overflow:visible!important;
+  overflow-wrap:anywhere!important;
+  word-break:normal!important;
+}
+[data-testid="stSidebar"] [data-testid="stPageLink"] a,
+[data-testid="stSidebar"] [data-testid="stPageLink-NavLink"] {
+  box-sizing:border-box!important;
+  min-width:0!important;
+  height:auto!important;
+  min-height:40px!important;
+  white-space:normal!important;
+  text-overflow:clip!important;
+  overflow:visible!important;
+  overflow-wrap:anywhere!important;
+}
+[data-testid="stSidebar"] [data-testid="stPageLink"] a :is(p,span,div),
+[data-testid="stSidebar"] [data-testid="stPageLink-NavLink"] :is(p,span,div) {
+  max-width:100%!important;
+  white-space:normal!important;
+  text-overflow:clip!important;
+  overflow:visible!important;
+  overflow-wrap:anywhere!important;
+  word-break:normal!important;
+}
+[data-testid="stWidgetLabel"],
+[data-testid="stWidgetLabel"] :is(p,span),
+[data-testid="stWidgetLabel"] label,
+[data-testid="stMain"] label,
+[data-testid="stMain"] label :is(p,span) {
+  min-width:0!important;
+  white-space:normal!important;
+  text-overflow:clip!important;
+  overflow:visible!important;
+  overflow-wrap:anywhere!important;
+  word-break:normal!important;
+}
+@media(max-width:600px) {
+  [data-testid="stMain"] [data-testid="stTabs"] [role="tablist"] {
+    box-sizing:border-box!important;
+    width:100%!important;
+    height:auto!important;
+    display:flex!important;
+    flex-wrap:wrap!important;
+    overflow-x:visible!important;
+    overflow-y:visible!important;
+    gap:4px!important;
+  }
+  [data-testid="stMain"] [data-testid="stTabs"] [role="tab"] {
+    box-sizing:border-box!important;
+    flex:1 1 calc(50% - 4px)!important;
+    min-width:0!important;
+    max-width:100%!important;
+  }
+}
+"""
+
 
 # Each palette entry is (surface, text, border, icon).
 LIGHT = {
@@ -207,7 +315,7 @@ def notification_css(preference="System"):
     tokens = _tokens(DARK if preference == "Dark" else LIGHT)
     if preference == "System":
         tokens += "@media (prefers-color-scheme: dark){" + _tokens(DARK) + "}"
-    return tokens + _variants() + PANEL_CSS
+    return tokens + _variants() + PANEL_CSS + TEXT_FIT_CSS
 
 
 def apply_alert_theme() -> None:

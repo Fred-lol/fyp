@@ -1,4 +1,4 @@
-from components.alert_theme import DARK, LIGHT
+from components.alert_theme import DARK, LIGHT, TEXT_FIT_CSS
 from components.theme import ACCESSIBILITY_CSS, DARK_TABLE_TEXT_CSS, _theme_css
 
 
@@ -63,3 +63,20 @@ def test_light_primary_button_text_contrasts_with_both_gradient_colours():
     assert "--primary-color:#007c78" in css
     assert _contrast("#ffffff", "#087ead") >= 4.5
     assert _contrast("#ffffff", "#087f86") >= 4.5
+
+
+def test_shared_text_fit_rules_are_active_in_light_dark_and_system_modes():
+    for mode in ("Light", "Dark", "System"):
+        css = _theme_css(mode)
+        assert TEXT_FIT_CSS in css
+        assert "text-overflow:clip!important" in css
+        assert "white-space:normal!important" in css
+    for selector in (
+        ".stButton > button",
+        ".stFormSubmitButton > button",
+        ".stLinkButton > a",
+        '[data-testid="stTabs"] [role="tab"]',
+        '[data-testid="stSidebar"] [data-testid="stPageLink"] a',
+        '[data-testid="stWidgetLabel"]',
+    ):
+        assert selector in TEXT_FIT_CSS
