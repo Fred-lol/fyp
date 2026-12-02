@@ -34,7 +34,7 @@ def test_preflight_accepts_horizontal_rotation(monkeypatch):
     monkeypatch.setattr(service, "generate_plan", generate)
     result = service.preview_optimization(1, [1])
     assert result["success"]
-    assert optimizer_options == {"time_limit_seconds": 8.0, "use_ml": True, "refine": True}
+    assert optimizer_options == {"time_limit_seconds": 9.5, "use_ml": True, "refine": True}
     assert result["input_fingerprint"]
 
 

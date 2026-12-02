@@ -96,7 +96,9 @@ def test_repeated_large_boxes_anchor_gap_free_deep_end_arrangement():
                          expected_boxes=boxes)[0]
     assert len(placements) == len(boxes)
     large = [p for p in placements if p["box_profile_id"] == 1]
-    assert len(large) == 4 and all(p["z"] == 0 for p in large)
+    # Keep a large-box floor foundation; a fully supported large box may be
+    # raised when the independently scored complete arrangement benefits.
+    assert len(large) == 4 and any(p["z"] == 0 for p in large)
     assert all(
         (p["placed_length"], p["placed_width"]) in {(100.0, 80.0), (80.0, 100.0)}
         for p in large

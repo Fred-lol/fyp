@@ -177,6 +177,10 @@ def _preview_fingerprint(lorry, order_ids, collection_point_id, collection_point
         return round(float(value or 0), 9)
 
     payload = {
+        # Preview state is tied to the optimizer implementation as well as
+        # physical inputs, so session-cached coordinates cannot outlive an
+        # algorithm upgrade.
+        "optimizer_version": OPTIMIZER_VERSION,
         "lorry": {
             field: (numeric(lorry.get(field)) if field in {
                 "internal_length", "internal_width", "internal_height", "max_weight"
@@ -328,7 +332,7 @@ def preview_optimization(lorry_id, order_ids, *, search_variant=0):
         }
     # Generate fresh validated coordinates for this preview. The suitability
     # check above is advisory and never supplies coordinates.
-    options = {"time_limit_seconds": 8.0, "use_ml": True, "refine": True}
+    options = {"time_limit_seconds": 9.5, "use_ml": True, "refine": True}
     if search_variant:
         options["search_variant"] = search_variant
     result = generate_plan(lorry, boxes, **options)

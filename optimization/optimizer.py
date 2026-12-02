@@ -6,7 +6,10 @@ from time import perf_counter
 from optimization.constraints import orientations, fully_supported, loading_sequence_key, stack_loads_valid
 from optimization.validation import boxes_overlap, inside_lorry, validate_plan
 from optimization.scoring import volume, utilization_percent, center_of_mass_xy
-from optimization.cavities import internal_gaps, isolated_box_count, lateral_contact, layer_clearance_area
+from optimization.cavities import (
+    internal_gaps, isolated_box_count, lateral_contact, layer_clearance_area,
+    layer_gap_measurements,
+)
 
 
 ENHANCED_STRATEGIES = (
@@ -29,7 +32,7 @@ ENHANCED_STRATEGIES = (
     ("light_first", "depth_first"),
 )
 
-OPTIMIZER_VERSION = "extreme-point-deep-stack-v10"
+OPTIMIZER_VERSION = "adaptive-alns-layer-repack-v15"
 
 
 def _candidate_positions(placements, strategy):
@@ -140,7 +143,7 @@ def _make_placement(box, position, dimensions):
     length, width, height = dimensions
     order_id = int(box["order_id"])
     box_instance = int(box["box_instance"])
-    return {
+    placement = {
         "order_id": order_id,
         "box_profile_id": int(box["box_profile_id"]),
         "box_instance": box_instance,
@@ -154,10 +157,13 @@ def _make_placement(box, position, dimensions):
         "sequence_number": 0,
         "loaded_weight": float(box["loaded_weight"]),
     }
+    if box.get("max_stack_load_kg") is not None:
+        placement["max_stack_load_kg"] = float(box["max_stack_load_kg"])
+    return placement
 
 
 def _foundation_starts(lorry, boxes):
-    """Try compact floor tilings of the largest identical foundation group.
+    """Try compact floor and safe stack tilings of the largest box group.
 
     Each start is a complete, physically sized placement of that group. The
     remaining boxes are still free to rotate, fill gaps and stack safely.
@@ -183,6 +189,45 @@ def _foundation_starts(lorry, boxes):
                                         (index % columns) * width, 0.0), dimensions)
                   for index, box in enumerate(group)]
         starts.append(placed)
+
+        # Seed compact, physically supported versions of the same foundation
+        # with upper boxes directly over their bases. The previous foundation
+        # generator supplied floor-only starts, so the full search had no
+        # reliable route to compare a compact supported stack against a long
+        # floor row. These are only search seeds: normal geometry, support and
+        # cumulative stack-load validation still decides whether each one is
+        # legal and whether it improves the complete arrangement.
+        max_layers = min(
+            len(group),
+            int((float(lorry["internal_height"]) + 1e-9) // float(first["height"])),
+        )
+        for base_count in range(max(1, (len(group) + max_layers - 1) // max_layers),
+                                len(group)) if max_layers >= 2 else ():
+            if ((base_count + columns - 1) // columns) * length > float(lorry["internal_length"]) + 1e-9:
+                continue
+            compact = [_make_placement(
+                box,
+                ((index // columns) * length, (index % columns) * width, 0.0),
+                dimensions,
+            ) for index, box in enumerate(group[:base_count])]
+            feasible = True
+            for extra_index, box in enumerate(group[base_count:]):
+                base_index = extra_index % base_count
+                layer = 1 + extra_index // base_count
+                candidate = _make_placement(
+                    box,
+                    (compact[base_index]["x"], compact[base_index]["y"], layer * float(first["height"])),
+                    dimensions,
+                )
+                if (candidate["z"] + candidate["placed_height"]
+                        > float(lorry["internal_height"]) + 1e-9
+                        or not fully_supported(candidate, compact)
+                        or not stack_loads_valid([*compact, candidate])):
+                    feasible = False
+                    break
+                compact.append(candidate)
+            if feasible:
+                starts.append(compact)
         second = next((box for box in ordered if box not in group), None)
         if second is None:
             continue
@@ -314,10 +359,8 @@ def _placement_score(candidate, placements, lorry, strategy, moments):
         cost = 1.25*depth + envelope_ratio + 0.3*balance_ratio - contact_ratio
     else:
         cost = depth + envelope_ratio + 0.3*balance_ratio - 0.8*contact_ratio
-    # Raised boxes are compared with floor placements, but if stacking is
-    # selected, advance its occupied depth continuously from the deep end.
-    # This avoids opening a rear-side stacked region while deeper supported
-    # surfaces remain available, without imposing an unconditional stack cost.
+    # The only upper-layer cost is how far its occupied section starts from
+    # the deepest end; it does not penalize stacking itself.
     cost += 1.5 * stack_progression_delta
     return (round(cost, 9), round(far_x, 6), -round(contact, 6), *tie_breaker)
 
@@ -421,6 +464,7 @@ def _compactness_score(placements, lorry):
         for p in placements
     )
     clearance_area = layer_clearance_area(placements)
+    layer_gaps = layer_gap_measurements(placements)
     isolated_count = isolated_box_count(placements)
     contact_area = lateral_contact(placements)
     clearance_ratio = clearance_area / max(total_footprint, 1e-9)
@@ -439,17 +483,20 @@ def _compactness_score(placements, lorry):
     )
     gap_volume = internal_gaps(placements)["internal_gap_volume_cm3"]
     mean_height = sum(float(p["placed_height"]) for p in placements) / len(placements)
-    # Compare cavities and open gaps in the same units. Treat a portion of
-    # each layer's open footprint as wasted volume at that layer's box height.
-    # This avoids preferring a scattered upper layer merely because its open
-    # clearance is connected to the outside and not an enclosed cavity.
+    # Compare cavities and open layer clearance in common volume units. The
+    # established ordering is retained so a new tie-break cannot regress known
+    # validated layouts; layer-specific measurements now consistently break
+    # otherwise equal scores in the main search, ALNS and refinement.
     combined_gap = gap_volume + 0.25 * clearance_area * mean_height
     return (round(combined_gap, 6), gap_volume,
-            round(compactness_cost, 9),
-            round(clearance_area,6), isolated_count,
+            round(compactness_cost, 9), round(clearance_area,6), isolated_count,
             -contact_area, round(far_x,6),
             round(stacked_depth_progression, 6),
-            round(far_x*far_y,6), round(far_z,6), round(balance,6))
+            round(far_x*far_y,6), round(far_z,6), round(balance,6),
+            layer_gaps["total_layer_gap_area_cm2"],
+            layer_gaps["layer_gap_fragment_count"],
+            layer_gaps["stacked_layer_gap_area_cm2"],
+            layer_gaps["floor_layer_gap_area_cm2"])
 
 
 
@@ -499,7 +546,7 @@ def _failure(message, *, placements=None):
     return {"success": False, "message": message, "placements": placements or []}
 
 
-def generate_plan(lorry, boxes, *, time_limit_seconds=8.0, use_ml=True, refine=True,
+def generate_plan(lorry, boxes, *, time_limit_seconds=9.5, use_ml=True, refine=True,
                   search_variant=0):
     """Select a fully validated plan from bounded extreme-point beam searches."""
     started = perf_counter()
@@ -533,9 +580,15 @@ def generate_plan(lorry, boxes, *, time_limit_seconds=8.0, use_ml=True, refine=T
         for b in boxes
     }
     candidates = []
-    search_budget = min(max(float(time_limit_seconds), 0.0), 8.0)
+    search_budget = min(max(float(time_limit_seconds), 0.0), 9.5)
     deadline = started + search_budget
-    heuristic_deadline = deadline - min(2.5, search_budget * 0.35) if refine else deadline
+    # Give the established full 3D search enough time to produce a complete
+    # validated candidate before bounded ALNS and local refinement run.
+    large_neighborhood = len(boxes) > 20
+    alns_budget = min(2.0 if large_neighborhood else 0.75, search_budget * 0.21)
+    refinement_budget = min(0.5, search_budget * 0.05) if refine else 0.0
+    heuristic_deadline = max(started, deadline - alns_budget - refinement_budget)
+    initial_search_started = perf_counter()
     enhanced_count = 0
     enhanced_attempts = 0
     visited_nodes = 0
@@ -559,29 +612,28 @@ def generate_plan(lorry, boxes, *, time_limit_seconds=8.0, use_ml=True, refine=T
     if search_variant and foundations:
         shift = int(search_variant) % len(foundations)
         foundations = foundations[shift:] + foundations[:shift]
+    def foundation_score(candidate, placed, truck, strategy, moments):
+        ordinary = _placement_score(candidate, placed, truck, strategy, moments)[0]
+        foundation_end = max((p["x"] + p["placed_length"] for p in placed), default=0.0)
+        beyond = max(0.0, candidate["x"] + candidate["placed_length"] - foundation_end)
+        # Prefer completing a supported deep section before opening a new
+        # section at the gate. The score does not penalize stacking itself;
+        # physical support and cumulative ratings are checked before ranking.
+        progression = beyond / max(foundation_end, 1.0)
+        return (ordinary + 2.0 * progression - 0.5 * (candidate["z"] > 0),
+                candidate["x"], candidate["y"])
+
     for foundation in foundations:
         if perf_counter() >= heuristic_deadline:
             break
-        foundation_end = max(p["x"] + p["placed_length"] for p in foundation)
-        def foundation_score(candidate, placed, truck, strategy, moments):
-            ordinary = _placement_score(candidate, placed, truck, strategy, moments)[0]
-            beyond = max(0.0, candidate["x"] + candidate["placed_length"] - foundation_end)
-            # Filling a supported upper surface can be preferable to opening
-            # a scattered new floor section near the rear gate. Full support
-            # and cumulative stack capacity are checked before this score.
-            return (ordinary + 2.0*beyond/foundation_end - 0.5*(candidate["z"] > 0),
-                    candidate["x"], candidate["y"])
-        for scorer in (_placement_score,):
-            if perf_counter() >= heuristic_deadline:
-                break
-            enhanced_attempts += 1
-            alternatives, nodes = _beam_extreme_points(
-                lorry, boxes, "footprint_first", "contact_first", heuristic_deadline,
-                placement_scorer=scorer, initial=foundation,
-                beam_width=1, order_window=1,
-            )
-            visited_nodes += nodes
-            retain(alternatives, "extreme-point-foundation", "footprint-first", "contact-first")
+        enhanced_attempts += 1
+        alternatives, nodes = _beam_extreme_points(
+            lorry, boxes, "footprint_first", "contact_first", heuristic_deadline,
+            placement_scorer=_placement_score, initial=foundation,
+            beam_width=1, order_window=1,
+        )
+        visited_nodes += nodes
+        retain(alternatives, "extreme-point-foundation", "footprint-first", "contact-first")
     # Wider beam changes early order/orientation decisions rather than merely
     # replaying the same completed arrangement.
     for seed in [[], *foundations[:2]]:
@@ -595,10 +647,19 @@ def generate_plan(lorry, boxes, *, time_limit_seconds=8.0, use_ml=True, refine=T
         visited_nodes += nodes
         retain(alternatives, "extreme-point-beam", "adaptive-order", "contact-first")
 
+    # A second foundation pass scores supported stacking with deep-section
+    # progression so upper layers grow from the deepest eligible face toward
+    # the gate instead of starting a scattered rear section.
     for foundation in foundations:
         if perf_counter() >= heuristic_deadline:
             break
         foundation_end = max(p["x"] + p["placed_length"] for p in foundation)
+        def foundation_score(candidate, placed, truck, strategy, moments):
+            ordinary = _placement_score(candidate, placed, truck, strategy, moments)[0]
+            beyond = max(0.0, candidate["x"] + candidate["placed_length"] - foundation_end)
+            progression = beyond / max(foundation_end, 1.0)
+            return (ordinary + 2.0 * progression - 0.5 * (candidate["z"] > 0),
+                    candidate["x"], candidate["y"])
         enhanced_attempts += 1
         alternatives, nodes = _beam_extreme_points(
             lorry, boxes, "footprint_first", "contact_first", heuristic_deadline,
@@ -606,7 +667,7 @@ def generate_plan(lorry, boxes, *, time_limit_seconds=8.0, use_ml=True, refine=T
             placement_scorer=foundation_score,
         )
         visited_nodes += nodes
-        retain(alternatives, "extreme-point-foundation", "footprint-first", "contact-first")
+        retain(alternatives, "extreme-point-deep-layer", "footprint-first", "deep-section")
 
     for order_strategy, position_strategy in strategies:
         if perf_counter() >= heuristic_deadline:
@@ -620,6 +681,7 @@ def generate_plan(lorry, boxes, *, time_limit_seconds=8.0, use_ml=True, refine=T
         visited_nodes += nodes
         retain(alternatives, "extreme-point-start", order_strategy, position_strategy)
 
+    initial_search_seconds = perf_counter() - initial_search_started
     backtracking_stats = {"backtracking_nodes": visited_nodes,
                           "backtracking_complete": enhanced_count}
 
@@ -664,12 +726,51 @@ def generate_plan(lorry, boxes, *, time_limit_seconds=8.0, use_ml=True, refine=T
     allowed_cavity = minimum_cavity + max(1500.0, 0.25 * minimum_cavity)
     eligible = [item for item in candidates if item[0][1] <= allowed_cavity + 1e-7]
     score, method, order_strategy, position_strategy, placements = min(eligible, key=lambda item: item[0])
+    initial_valid_score = score
+    alns_started = perf_counter()
+    alns_stats = {
+        "alns_iterations": 0,
+        "alns_repair_nodes": 0,
+        "alns_valid_candidates": 0,
+        "alns_best_updates": 0,
+    }
+    # ALNS is part of every normal generation, even when optional legacy local
+    # refinement is disabled. Destroying complete supported neighborhoods and
+    # repairing them through the existing 0/90-degree, all-layer placement
+    # engine gives the search a way to reconsider previous coordinates.
+    try:
+        from optimization.refinement import adaptive_large_neighborhood_search
+
+        # All search phases must compare complete layouts using the same
+        # physical objective. A former ALNS-only tuple used different indexes
+        # and units than _compactness_score, so its result could be accepted
+        # and then incorrectly compared with refinement using that other tuple.
+        adaptive_score = _compactness_score
+
+        alns_deadline = max(perf_counter(), deadline - refinement_budget)
+        alns_placements, alns_stats = adaptive_large_neighborhood_search(
+            placements, lorry, boxes, adaptive_score, alns_deadline,
+            max_iterations=12,
+            max_candidate_seconds=0.45 if len(boxes) <= 20 else 0.55,
+        )
+        alns_score = adaptive_score(alns_placements, lorry)
+        baseline_alns_score = adaptive_score(placements, lorry)
+        if (alns_score < baseline_alns_score
+                and validate_plan(alns_placements, lorry, total_weight,
+                                  expected_boxes=boxes)[0]):
+            placements, score = alns_placements, alns_score
+            method += "+alns-repacked"
+    except Exception as exc:
+        # The already-selected seed remains independently validated. A failed
+        # optional neighborhood repair must never discard that safe plan.
+        logging.getLogger(__name__).warning("ALNS repacking skipped: %s", exc)
+    alns_seconds = perf_counter() - alns_started
     refinement_stats = {"refinement_trials": 0, "refinement_moves": 0}
     initial_score = score
     if refine and perf_counter() < deadline:
         from optimization.refinement import refine_plan
         refined, refinement_stats = refine_plan(
-            placements, lorry, boxes, _compactness_score, min(deadline, perf_counter()+2.0),
+            placements, lorry, boxes, _compactness_score, deadline,
             protected_metrics=lambda p,l: (internal_gaps(p)["internal_gap_volume_cm3"],),
         )
         refined_score = _compactness_score(refined, lorry)
@@ -707,14 +808,19 @@ def generate_plan(lorry, boxes, *, time_limit_seconds=8.0, use_ml=True, refine=T
         "placements": placements,
         "metrics": {
             **gap_measurements(placements, lorry),
+            **layer_gap_measurements(placements),
             **refinement_stats,
             **backtracking_stats,
+            **alns_stats,
             **cavity_metrics,
             "optimality_proven": False,
             "lateral_face_contact_cm2": lateral_contact(placements),
             "layer_clearance_area_cm2": layer_clearance_area(placements),
             "isolated_box_count": isolated_box_count(placements),
             "pre_refinement_score": initial_score,
+            "pre_alns_score": initial_valid_score,
+            "initial_search_seconds": round(initial_search_seconds, 6),
+            "alns_seconds": round(alns_seconds, 6),
             "stacked_box_count": sum(p["z"] > 1e-7 for p in placements),
             "stacked_depth_progression_cm": _stacked_depth_progression_cm(
                 placements, lorry, internal_origin=False,
@@ -731,7 +837,11 @@ def generate_plan(lorry, boxes, *, time_limit_seconds=8.0, use_ml=True, refine=T
             "center_of_mass_x": center_x,
             "center_of_mass_y": center_y,
             "optimizer_strategy": f"{method} / {order_strategy.replace('_', '-')} / {position_strategy.replace('_', '-')}",
-            "search_method": "trained strategy ranking with validated extreme-point beam search" if ml_used else "deterministic multi-start extreme-point beam search",
+            "search_method": (
+                "trained strategy ranking + bounded ALNS destroy-and-repair + validated extreme-point beam search"
+                if ml_used else
+                "deterministic multi-start extreme-point beam search + bounded ALNS destroy-and-repair"
+            ),
             "ml_inference_used": ml_used,
             "ml_model_version": 1 if ml_used else None,
             "first_search_strategy": list(strategies[0]),
