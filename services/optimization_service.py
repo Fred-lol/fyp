@@ -73,10 +73,16 @@ def assess_lorry_fit(lorry, requirements, *, time_limit_seconds=1.0):
                 "length": row["length"], "width": row["width"], "height": row["height"],
                 "loaded_weight": row["loaded_weight_per_box"],
             })
-    result = generate_plan(lorry, instances, time_limit_seconds=time_limit_seconds, use_ml=False, refine=False)
+    # Use the same current placement strategies and independent validator as a
+    # full generation. The bounded result is advisory: failure to find a plan
+    # within this short budget is inconclusive, never proof of infeasibility.
+    result = generate_plan(
+        lorry, instances, time_limit_seconds=time_limit_seconds,
+        use_ml=True, refine=False,
+    )
     if result["success"]:
         return "suitable", "A complete arrangement passed independent physical validation."
-    return "unverified", "No complete arrangement was found in the quick check. Generate a full plan or choose a larger lorry."
+    return "unverified", "No complete arrangement was found by the quick check; the result is inconclusive."
 
 
 def build_box_instances(order_ids):
@@ -333,6 +339,19 @@ def preview_optimization(lorry_id, order_ids, *, search_variant=0):
     result["input_fingerprint"] = _preview_fingerprint(
         lorry, order_ids, collection_point_id, collection_point, boxes,
     )
+    # Retain the exact required identities and original dimensions so a
+    # regenerated candidate can be independently checked before replacing the
+    # reviewed preview. This is transient preview data, not a database change.
+    result["expected_boxes"] = [
+        {
+            key: box[key]
+            for key in (
+                "order_id", "box_profile_id", "box_instance",
+                "length", "width", "height", "loaded_weight",
+            )
+        }
+        for box in boxes
+    ]
     return result
 
 
@@ -342,14 +361,51 @@ def improved_preview(current, candidate):
         return False
     if current.get("input_fingerprint") != candidate.get("input_fingerprint"):
         return False
-    def coordinates(plan):
-        return tuple(sorted((int(p["order_id"]), int(p["box_profile_id"]),
-                             int(p["box_instance"]), round(float(p["x"]), 6),
-                             round(float(p["y"]), 6), round(float(p["z"]), 6),
-                             round(float(p["placed_length"]), 6),
-                             round(float(p["placed_width"]), 6))
-                            for p in plan.get("placements", [])))
-    if coordinates(current) == coordinates(candidate):
+    expected_boxes = current.get("expected_boxes")
+    lorry = candidate.get("lorry") or current.get("lorry")
+    if not expected_boxes or not lorry:
+        return False
+
+    from optimization.validation import validate_plan
+
+    def independently_valid(plan):
+        placements = plan.get("placements") or []
+        if len(placements) != len(expected_boxes):
+            return False
+        total_weight = sum(float(box["loaded_weight"]) for box in expected_boxes)
+        valid, _ = validate_plan(
+            placements, lorry, total_weight, expected_boxes=expected_boxes,
+        )
+        return valid
+
+    if not independently_valid(current) or not independently_valid(candidate):
+        return False
+
+    def physical_geometry(plan):
+        # Compare a multiset rather than box IDs: swapping two physically
+        # identical boxes must not masquerade as a new arrangement.
+        return sorted(
+            (
+                int(p["box_profile_id"]),
+                round(float(p["loaded_weight"]), 6),
+                *(round(float(p[key]), 6) for key in (
+                    "x", "y", "z", "placed_length", "placed_width", "placed_height",
+                )),
+            )
+            for p in plan.get("placements", [])
+        )
+
+    old_geometry = physical_geometry(current)
+    new_geometry = physical_geometry(candidate)
+    if len(old_geometry) != len(new_geometry):
+        return False
+    # Ignore sequence-only changes, identical-box swaps, and sub-centimetre
+    # coordinate noise. Orientation changes remain part of physical geometry.
+    if not any(
+        abs(a - b) >= 0.5
+        for old_box, new_box in zip(old_geometry, new_geometry)
+        for a, b in zip(old_box, new_box)
+    ):
         return False
     old, new = current.get("metrics", {}), candidate.get("metrics", {})
     if new.get("optimizer_version") != OPTIMIZER_VERSION or old.get("optimizer_version") != OPTIMIZER_VERSION:

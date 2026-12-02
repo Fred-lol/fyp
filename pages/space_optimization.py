@@ -13,7 +13,6 @@ from components.cards import info_card
 from components.theme import apply_theme, page_header
 from components.tables import render_dataframe, render_data_editor
 from components.navigation import staff_sidebar, require_staff
-from components.feedback import flash
 from optimization.optimizer import OPTIMIZER_VERSION
 from services.collection_point_service import list_lorry_delivery_collection_points
 from services.lorry_service import is_valid_lorry_configuration, list_lorries
@@ -129,14 +128,21 @@ requirements_key = tuple(sorted(
 
 
 def fit_for(item):
-    key = (int(item["lorry_id"]), float(item["internal_length"]),
-           float(item["internal_width"]), float(item["internal_height"]),
-           float(item["max_weight"]), requirements_key)
+    key = fit_cache_key(item)
     if key not in fit_cache:
         if len(fit_cache) >= 24:
             fit_cache.clear()
         fit_cache[key] = assess_lorry_fit(item, requirements)
     return fit_cache[key]
+
+
+def fit_cache_key(item):
+    return (
+        OPTIMIZER_VERSION,
+        int(item["lorry_id"]), float(item["internal_length"]),
+        float(item["internal_width"]), float(item["internal_height"]),
+        float(item["max_weight"]), requirements_key,
+    )
 
 
 preflight_candidates = [item for item in lorries if requirements and preflight_lorry_boxes(item, requirements) is None]
@@ -161,6 +167,9 @@ current_signature = (
     float(lorry["max_weight"]),
     requirements_key,
 )
+regenerate_feedback = st.session_state.get("optimization_regenerate_feedback")
+if regenerate_feedback and regenerate_feedback.get("signature") != current_signature:
+    st.session_state.pop("optimization_regenerate_feedback", None)
 a, b, c, d = st.columns(4)
 with a: info_card("Plate Number", lorry["plate_number"])
 with b: info_card("Internal Size", f"{lorry['internal_length']:g} × {lorry['internal_width']:g} × {lorry['internal_height']:g} cm")
@@ -177,19 +186,8 @@ capacity_b.metric("Selected Lorry", lorry["plate_number"])
 capacity_c.metric("Lorry Maximum", f"{lorry_capacity:,.0f} kg")
 capacity_d.metric("Remaining Capacity", f"{max(lorry_capacity - selected_weight, 0):,.0f} kg")
 
-if selected_orders and recommended_lorry:
-    st.success(
-        f"Recommended lorry: {recommended_lorry['plate_number']} "
-        f"({float(recommended_lorry['max_weight']):,.0f} kg capacity). "
-        "It is the smallest available lorry with a verified physical arrangement."
-    )
-elif selected_orders:
-    st.warning("No lorry was verified by the quick packing check. A full plan search may still find a safe arrangement.")
-
 if lorry_overloaded:
     st.error(f"{lorry['plate_number']} cannot be used: {lorry_issue}")
-elif selected_orders and fit_status == "unverified":
-    st.warning(f"{lorry['plate_number']}: {fit_message}")
 
 st.divider()
 st.markdown("### Box Requirements")
@@ -245,6 +243,7 @@ if st.button(
     use_container_width=True,
     disabled=not selected_orders or lorry_overloaded,
 ):
+    st.session_state.pop("optimization_regenerate_feedback", None)
     with st.spinner("Generating optimized loading plan..."):
         result = preview_optimization(lorry["lorry_id"], selected_orders)
         result["ui_signature"] = current_signature
@@ -260,8 +259,42 @@ if result and (result.get("ui_signature") != current_signature or
     # coordinates under those circumstances.
     st.session_state.pop("optimization_preview", None)
     st.session_state.pop("loading_plan_preview", None)
+    st.session_state.pop("optimization_regenerate_feedback", None)
     st.info("Loading inputs changed. Generate a fresh plan before previewing it.")
     result = None
+
+has_current_preview = bool(result and result.get("ui_signature") == current_signature)
+if has_current_preview and result.get("success"):
+    # Full independent validation supersedes a short advisory fit check. Cache
+    # this exact lorry/input pair so normal reruns do not repeat the search.
+    fit_cache[fit_cache_key(lorry)] = (
+        "suitable", "A complete arrangement passed independent physical validation.",
+    )
+    fit_status = "suitable"
+    fit_message = "A complete arrangement passed independent physical validation."
+    st.success(f"Lorry {lorry['plate_number']} passed full loading-plan validation.")
+elif selected_orders and fit_status == "unverified" and not has_current_preview:
+    st.info(
+        "Weight capacity is sufficient. Generate a full loading plan to verify space and stacking suitability."
+    )
+elif selected_orders and recommended_lorry and not has_current_preview:
+    st.success(
+        f"Recommended lorry: {recommended_lorry['plate_number']} "
+        f"({float(recommended_lorry['max_weight']):,.0f} kg capacity). "
+        "It is the smallest available lorry with a verified physical arrangement."
+    )
+
+regenerate_feedback = st.session_state.get("optimization_regenerate_feedback")
+if (regenerate_feedback and has_current_preview and result.get("success")
+        and regenerate_feedback.get("signature") == current_signature):
+    message = f"**{regenerate_feedback['title']}**\n\n{regenerate_feedback['body']}"
+    if regenerate_feedback["level"] == "success":
+        st.success(message)
+    elif regenerate_feedback["level"] == "error":
+        st.error(message)
+    else:
+        st.info(message)
+
 if result and result.get("ui_signature") == current_signature:
     st.divider()
     st.markdown("## Optimization Result")
@@ -303,9 +336,30 @@ if result and result.get("ui_signature") == current_signature:
                     regenerated["ui_signature"] = current_signature
                 if improved_preview(result, regenerated):
                     st.session_state.optimization_preview = regenerated
-                    flash("success", "Improved loading arrangement found. A more compact loading arrangement has been generated. The box placements and loading sequence have been updated accordingly.")
+                    fit_cache[fit_cache_key(lorry)] = (
+                        "suitable", "A complete arrangement passed independent physical validation.",
+                    )
+                    feedback = {
+                        "level": "success",
+                        "title": "Improved loading arrangement found.",
+                        "body": "A more compact loading arrangement has been generated. The box placements and loading sequence have been updated accordingly.",
+                        "signature": current_signature,
+                    }
+                elif not regenerated.get("success"):
+                    feedback = {
+                        "level": "error",
+                        "title": "Regeneration could not be completed.",
+                        "body": regenerated.get("message", "The current valid arrangement has been retained."),
+                        "signature": current_signature,
+                    }
                 else:
-                    flash("info", "Best arrangement found. No better valid arrangement was found within the search limit. The current loading plan has been retained.")
+                    feedback = {
+                        "level": "info",
+                        "title": "Best arrangement found.",
+                        "body": "No better valid arrangement was found within the search limit. The current loading plan has been retained.",
+                        "signature": current_signature,
+                    }
+                st.session_state["optimization_regenerate_feedback"] = feedback
                 st.rerun()
         with b2:
             if st.button("Preview 3D Loading Plan", icon=":material/view_in_ar:", type="primary", use_container_width=True):

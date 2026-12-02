@@ -1,6 +1,6 @@
 from copy import deepcopy
 import pytest
-from optimization.optimizer import generate_plan, _compactness_score
+from optimization.optimizer import generate_plan, _compactness_score, _stacked_depth_progression_cm
 from optimization.constraints import loading_sequence_key, stack_loads_valid
 from optimization.validation import validate_plan
 
@@ -29,6 +29,25 @@ def test_compactness_measures_occupied_length_after_mirroring():
     lorry=dict(internal_length=500,internal_width=100,internal_height=100,max_weight=1000)
     p=[dict(x=450,y=0,z=0,placed_length=50,placed_width=40,placed_height=30,loaded_weight=20)]
     assert _compactness_score(p,lorry)[6]==50
+
+
+def test_stacked_layer_progression_starts_at_deepest_end_after_mirroring():
+    lorry = dict(internal_length=472.4, internal_width=192, internal_height=189, max_weight=2000)
+    deep_layer = [
+        dict(x=422.4, y=0, z=40, placed_length=50, placed_width=40,
+             placed_height=30, loaded_weight=20),
+        dict(x=372.4, y=0, z=40, placed_length=50, placed_width=40,
+             placed_height=30, loaded_weight=20),
+    ]
+    rear_layer = [
+        dict(x=172.4, y=0, z=40, placed_length=50, placed_width=40,
+             placed_height=30, loaded_weight=20),
+        dict(x=122.4, y=0, z=40, placed_length=50, placed_width=40,
+             placed_height=30, loaded_weight=20),
+    ]
+
+    assert _stacked_depth_progression_cm(deep_layer, lorry, internal_origin=False) == 0
+    assert _stacked_depth_progression_cm(rear_layer, lorry, internal_origin=False) == 250
 
 
 def test_floor_layout_preferred_when_stacking_is_unnecessary():

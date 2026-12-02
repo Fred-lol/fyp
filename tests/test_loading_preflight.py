@@ -23,7 +23,10 @@ def test_preflight_rejects_oversized_box_before_search(monkeypatch):
 def test_preflight_accepts_horizontal_rotation(monkeypatch):
     monkeypatch.setattr(service, "get_lorry", lambda _: _lorry(length=50, width=100))
     monkeypatch.setattr(service, "_collection_point_for_orders", lambda _: (1, "Port"))
-    monkeypatch.setattr(service, "build_box_instances", lambda _: [_box(90, 40, 20)])
+    monkeypatch.setattr(service, "build_box_instances", lambda _: [{
+        **_box(90, 40, 20), "order_id": 1, "box_profile_id": 1,
+        "box_instance": 1,
+    }])
     optimizer_options = {}
     def generate(_lorry, _boxes, **kwargs):
         optimizer_options.update(kwargs)
@@ -54,6 +57,7 @@ def test_physical_fit_rejects_volume_safe_but_unpackable_boxes():
     status, message = service.assess_lorry_fit(_lorry(), [_requirement(quantity=2)])
     assert status == "unverified"
     assert "No complete arrangement" in message
+    assert "inconclusive" in message
 
 
 def test_physical_fit_verifies_complete_arrangement():
@@ -67,3 +71,25 @@ def test_physical_fit_rejects_weight_before_search(monkeypatch):
     status, message = service.assess_lorry_fit(_lorry(max_weight=10), [_requirement()])
     assert status == "unsuitable"
     assert "Loading capacity exceeded" in message
+
+
+def test_quick_fit_uses_current_optimizer_and_treats_timeout_as_inconclusive(monkeypatch):
+    calls = []
+
+    def timed_out(*args, **kwargs):
+        calls.append(kwargs)
+        return {"success": False, "message": "bounded search timed out"}
+
+    monkeypatch.setattr(service, "generate_plan", timed_out)
+    status, message = service.assess_lorry_fit(_lorry(), [_requirement()])
+
+    assert status == "unverified"
+    assert "inconclusive" in message
+    assert calls == [{"time_limit_seconds": 1.0, "use_ml": True, "refine": False}]
+
+
+def test_quick_fit_accepts_only_a_complete_validated_arrangement(monkeypatch):
+    monkeypatch.setattr(service, "generate_plan", lambda *_args, **_kwargs: {"success": True})
+    status, message = service.assess_lorry_fit(_lorry(), [_requirement()])
+    assert status == "suitable"
+    assert "independent physical validation" in message

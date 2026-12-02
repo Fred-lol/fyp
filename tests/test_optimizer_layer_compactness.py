@@ -1,3 +1,5 @@
+import pytest
+
 from optimization.cavities import isolated_box_count, layer_clearance_area
 from optimization.constraints import loading_sequence_key
 from optimization.optimizer import _compactness_score, _make_placement, _surface_contact_positions, generate_plan
@@ -76,7 +78,7 @@ def test_validated_fallback_prevents_gap_regression_when_new_greedy_starts_fail(
     assert result["metrics"]["internal_gap_volume_cm3"] <= 1500
 
 
-def test_repeated_large_boxes_form_compact_floor_foundation_with_mixed_upper_boxes():
+def test_repeated_large_boxes_anchor_gap_free_deep_end_arrangement():
     lorry = dict(internal_length=320, internal_width=160,
                  internal_height=140, max_weight=3000)
     specs = [(100, 80, 42, 120, 4), (60, 50, 36, 60, 3),
@@ -95,9 +97,20 @@ def test_repeated_large_boxes_form_compact_floor_foundation_with_mixed_upper_box
     assert len(placements) == len(boxes)
     large = [p for p in placements if p["box_profile_id"] == 1]
     assert len(large) == 4 and all(p["z"] == 0 for p in large)
-    assert {p["x"] for p in large} == {120.0, 220.0}
-    assert {p["y"] for p in large} == {0.0, 80.0}
-    assert result["metrics"]["layer_clearance_area_cm2"] <= 3000
+    assert all(
+        (p["placed_length"], p["placed_width"]) in {(100.0, 80.0), (80.0, 100.0)}
+        for p in large
+    )
+    assert result["metrics"]["internal_gap_volume_cm3"] == 0
+    assert result["metrics"]["isolated_box_count"] == 0
+    assert result["metrics"]["layer_clearance_area_cm2"] <= 5000
+    raised = [p for p in placements if p["z"] > 0]
+    assert raised
+    deepest_raised_start = min(
+        lorry["internal_length"] - p["x"] - p["placed_length"] for p in raised
+    )
+    assert deepest_raised_start == pytest.approx(0)
+    assert result["metrics"]["optimization_seconds"] < 10
 
 
 def test_current_mixed_box_dimensions_reduce_enclosed_clearance_for_two_lorry_sizes():

@@ -29,7 +29,7 @@ ENHANCED_STRATEGIES = (
     ("light_first", "depth_first"),
 )
 
-OPTIMIZER_VERSION = "extreme-point-beam-v9"
+OPTIMIZER_VERSION = "extreme-point-deep-stack-v10"
 
 
 def _candidate_positions(placements, strategy):
@@ -228,6 +228,43 @@ def _contact_area(candidate, placements):
     return contact
 
 
+def _stacked_depth_progression_cm(placements, lorry, *, internal_origin):
+    """Measure how far stacked layers start from the deepest end, plus their gaps.
+
+    Search coordinates use x=0 at the deep end. Saved/visualization coordinates
+    are mirrored, so convert them back before measuring. The result is an
+    average per occupied upper layer, in centimetres, and is a tie-breaker only;
+    it never outweighs physical feasibility or measured cavities.
+    """
+    truck_length = float(lorry["internal_length"])
+    layers = {}
+    for item in placements:
+        z = float(item["z"])
+        if z <= 1e-7:
+            continue
+        x = float(item["x"])
+        if not internal_origin:
+            x = truck_length - x - float(item["placed_length"])
+        layers.setdefault(round(z, 6), []).append(
+            (x, x + float(item["placed_length"])),
+        )
+    if not layers:
+        return 0.0
+
+    layer_costs = []
+    for intervals in layers.values():
+        intervals.sort()
+        first = intervals[0][0]
+        right_edge = intervals[0][1]
+        gaps = 0.0
+        for start, end in intervals[1:]:
+            if start > right_edge:
+                gaps += start - right_edge
+            right_edge = max(right_edge, end)
+        layer_costs.append(first + gaps)
+    return sum(layer_costs) / len(layer_costs)
+
+
 def _placement_score(candidate, placements, lorry, strategy, moments):
     """Compare legal floor and stacked placements by compactness and contact."""
     x, y, z = candidate["x"], candidate["y"], candidate["z"]
@@ -252,11 +289,23 @@ def _placement_score(candidate, placements, lorry, strategy, moments):
     envelope_ratio = envelope / volume(lorry["internal_length"], lorry["internal_width"], lorry["internal_height"])
     contact_ratio = contact / max(2 * (length*width + length*height + width*height), 1e-9)
     balance_ratio = balance / (float(lorry["internal_length"]) + float(lorry["internal_width"]))
+    stack_progression_delta = 0.0
+    if z > 1e-7:
+        same_layer = [p for p in placements if abs(float(p["z"]) - z) <= 1e-7]
+        before = _stacked_depth_progression_cm(
+            same_layer, lorry, internal_origin=True,
+        )
+        after = _stacked_depth_progression_cm(
+            [*same_layer, candidate], lorry, internal_origin=True,
+        )
+        stack_progression_delta = (
+            after - before
+        ) / float(lorry["internal_length"])
     # Different finite weights explore different floor/stack tradeoffs.
     if strategy == "depth_first":
-        cost = 1.6*depth + 0.6*envelope_ratio + 0.3*balance_ratio - 0.45*contact_ratio + 0.7*z/float(lorry["internal_height"])
+        cost = 1.6*depth + 0.6*envelope_ratio + 0.3*balance_ratio - 0.45*contact_ratio
     elif strategy == "floor_conservative":
-        cost = depth + envelope_ratio + 0.3*balance_ratio - 0.8*contact_ratio + 2.0*z/float(lorry["internal_height"])
+        cost = depth + envelope_ratio + 0.3*balance_ratio - 0.8*contact_ratio
     elif strategy == "row_first":
         cost = 1.6*depth + 0.6*envelope_ratio + 0.3*balance_ratio - 0.45*contact_ratio
     elif strategy == "contact_first":
@@ -265,6 +314,11 @@ def _placement_score(candidate, placements, lorry, strategy, moments):
         cost = 1.25*depth + envelope_ratio + 0.3*balance_ratio - contact_ratio
     else:
         cost = depth + envelope_ratio + 0.3*balance_ratio - 0.8*contact_ratio
+    # Raised boxes are compared with floor placements, but if stacking is
+    # selected, advance its occupied depth continuously from the deep end.
+    # This avoids opening a rear-side stacked region while deeper supported
+    # surfaces remain available, without imposing an unconditional stack cost.
+    cost += 1.5 * stack_progression_delta
     return (round(cost, 9), round(far_x, 6), -round(contact, 6), *tie_breaker)
 
 
@@ -373,11 +427,15 @@ def _compactness_score(placements, lorry):
     isolated_ratio = isolated_count / max(len(placements), 1)
     contact_ratio = min(1.0, 2 * contact_area / max(vertical_surface_area, 1e-9))
     depth_ratio = far_x / max(float(lorry["internal_length"]), 1e-9)
+    stacked_depth_progression = _stacked_depth_progression_cm(
+        placements, lorry, internal_origin=False,
+    )
     compactness_cost = (
         3.0 * clearance_ratio
         + depth_ratio
         + 1.5 * isolated_ratio
         - 0.5 * contact_ratio
+        + 0.5 * stacked_depth_progression / max(float(lorry["internal_length"]), 1e-9)
     )
     gap_volume = internal_gaps(placements)["internal_gap_volume_cm3"]
     mean_height = sum(float(p["placed_height"]) for p in placements) / len(placements)
@@ -390,6 +448,7 @@ def _compactness_score(placements, lorry):
             round(compactness_cost, 9),
             round(clearance_area,6), isolated_count,
             -contact_area, round(far_x,6),
+            round(stacked_depth_progression, 6),
             round(far_x*far_y,6), round(far_z,6), round(balance,6))
 
 
@@ -657,6 +716,9 @@ def generate_plan(lorry, boxes, *, time_limit_seconds=8.0, use_ml=True, refine=T
             "isolated_box_count": isolated_box_count(placements),
             "pre_refinement_score": initial_score,
             "stacked_box_count": sum(p["z"] > 1e-7 for p in placements),
+            "stacked_depth_progression_cm": _stacked_depth_progression_cm(
+                placements, lorry, internal_origin=False,
+            ),
             "optimizer_version": OPTIMIZER_VERSION,
             "total_boxes": len(placements),
             "lorry_volume": lorry_volume,
