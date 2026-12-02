@@ -5,7 +5,7 @@ from time import perf_counter
 import numpy as np
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from optimization.ml_ranker import features, FEATURES, MODEL_PATH
-from optimization.optimizer import ENHANCED_STRATEGIES, _pack_enhanced_once, _finalise_deep_loading_sequence, _compactness_score
+from optimization.optimizer import ENHANCED_STRATEGIES, _beam_extreme_points, _finalise_deep_loading_sequence, _compactness_score
 from optimization.validation import validate_plan
 
 def scenario(seed):
@@ -21,7 +21,8 @@ def scenario(seed):
 def labels(lorry,boxes):
     costs=[]
     for ordering,position in ENHANCED_STRATEGIES:
-        p=_pack_enhanced_once(lorry,boxes,ordering,position,float('inf'))
+        layouts,_=_beam_extreme_points(lorry,boxes,ordering,position,float('inf'),beam_width=1,order_window=1)
+        p=layouts[0] if layouts else []
         if p: _finalise_deep_loading_sequence(p,lorry)
         if p and validate_plan(p,lorry,sum(b['loaded_weight'] for b in boxes),expected_boxes=boxes)[0]:
             costs.append((0,*_compactness_score(p,lorry)))

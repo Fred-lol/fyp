@@ -12,6 +12,7 @@ def test_active_step_order_and_selected_load_before_lorry(monkeypatch):
     import services.lorry_service as lorry_service
     import services.order_service as order_service
     import services.optimization_service as optimization_service
+    from optimization.optimizer import OPTIMIZER_VERSION
 
     point = {"collection_point_id": 7, "point_name": "Port", "city": "Kangar"}
     order = {"order_id": 11, "customer_name": "Customer", "status": "Ready for Loading",
@@ -38,6 +39,7 @@ def test_active_step_order_and_selected_load_before_lorry(monkeypatch):
     monkeypatch.setattr(optimization_service, "assess_lorry_fit", lambda *_args, **_kwargs: ("suitable", "ok"))
     monkeypatch.setattr(optimization_service, "preview_optimization", lambda *_args, **_kwargs: {
         "success": False, "message": "test preview result",
+        "metrics": {"optimizer_version": OPTIMIZER_VERSION},
     })
     monkeypatch.setattr(tables, "render_data_editor", lambda frame, **_kwargs: frame)
     monkeypatch.setattr(tables, "render_dataframe", lambda *_args, **_kwargs: None)

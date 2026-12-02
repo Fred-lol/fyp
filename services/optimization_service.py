@@ -296,7 +296,7 @@ def _load_current_preview_inputs(conn, lorry_id, order_ids):
     }, None
 
 
-def preview_optimization(lorry_id, order_ids):
+def preview_optimization(lorry_id, order_ids, *, search_variant=0):
     lorry = get_lorry(lorry_id)
     if not lorry:
         return {"success": False, "message": "Selected lorry could not be found."}
@@ -320,10 +320,12 @@ def preview_optimization(lorry_id, order_ids):
                 f"Lorry capacity: {max_weight:,.0f} kg. Please select a larger lorry or reduce the load."
             ),
         }
-    # Keep the full current multi-start optimizer (including its ML ranking,
-    # repacking and refinement passes) on the real preview path. The short
-    # suitability check above is only advisory and never supplies coordinates.
-    result = generate_plan(lorry, boxes, time_limit_seconds=8.0, use_ml=True, refine=True)
+    # Generate fresh validated coordinates for this preview. The suitability
+    # check above is advisory and never supplies coordinates.
+    options = {"time_limit_seconds": 8.0, "use_ml": True, "refine": True}
+    if search_variant:
+        options["search_variant"] = search_variant
+    result = generate_plan(lorry, boxes, **options)
     result["lorry"] = lorry
     result["order_ids"] = [int(x) for x in order_ids]
     result["collection_point_id"] = collection_point_id
@@ -332,6 +334,37 @@ def preview_optimization(lorry_id, order_ids):
         lorry, order_ids, collection_point_id, collection_point, boxes,
     )
     return result
+
+
+def improved_preview(current, candidate):
+    """Accept a distinct, measurably more compact preview of the same inputs."""
+    if not current.get("success") or not candidate.get("success"):
+        return False
+    if current.get("input_fingerprint") != candidate.get("input_fingerprint"):
+        return False
+    def coordinates(plan):
+        return tuple(sorted((int(p["order_id"]), int(p["box_profile_id"]),
+                             int(p["box_instance"]), round(float(p["x"]), 6),
+                             round(float(p["y"]), 6), round(float(p["z"]), 6),
+                             round(float(p["placed_length"]), 6),
+                             round(float(p["placed_width"]), 6))
+                            for p in plan.get("placements", [])))
+    if coordinates(current) == coordinates(candidate):
+        return False
+    old, new = current.get("metrics", {}), candidate.get("metrics", {})
+    if new.get("optimizer_version") != OPTIMIZER_VERSION or old.get("optimizer_version") != OPTIMIZER_VERSION:
+        return False
+    old_score, new_score = old.get("selected_score"), new.get("selected_score")
+    if not old_score or not new_score:
+        return False
+    if new.get("internal_gap_volume_cm3", float("inf")) > old.get("internal_gap_volume_cm3", float("inf")) + 1e-7:
+        return False
+    return float(new_score[0]) < float(old_score[0]) - 1e-3 or (
+        abs(float(new_score[0]) - float(old_score[0])) <= 1e-3
+        and new.get("occupied_length_cm", float("inf"))
+        < old.get("occupied_length_cm", float("inf")) - 1e-3
+        and tuple(new_score) < tuple(old_score)
+    )
 
 
 def optimization_preview_is_current(result):

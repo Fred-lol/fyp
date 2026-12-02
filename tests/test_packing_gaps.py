@@ -19,6 +19,6 @@ def test_projected_search_closes_regression_gap():
  truck,boxes=scenario(86)
  result=generate_plan(truck,boxes)
  assert result['success']
- assert result['metrics']['ml_inference_used']
+ assert result['metrics']['optimizer_version'].startswith('extreme-point-beam-')
  assert result['metrics']['internal_floor_row_gap_cm2']==0
  assert validate_plan(result['placements'],truck,sum(b['loaded_weight'] for b in boxes),expected_boxes=boxes)[0]

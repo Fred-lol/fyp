@@ -1,10 +1,4 @@
-"""Deterministic multi-start 3D packing with an independently checked fallback.
-
-A trained ridge model ranks geometric search strategies for each new load.  The original first-fit
-packing pass is retained as the fallback; the enhanced search compares legal
-horizontal orientations and scored candidate placements under a fixed time
-budget.  Every candidate is independently validated before it can succeed.
-"""
+"""Bounded multi-start extreme-point packing with independent validation."""
 import logging
 from math import isfinite
 from time import perf_counter
@@ -14,14 +8,6 @@ from optimization.validation import boxes_overlap, inside_lorry, validate_plan
 from optimization.scoring import volume, utilization_percent, center_of_mass_xy
 from optimization.cavities import internal_gaps, isolated_box_count, lateral_contact, layer_clearance_area
 
-
-BASELINE_STRATEGIES = (
-    ("largest_first", "depth_first"),
-    ("largest_first", "width_first"),
-    ("heavy_first", "depth_first"),
-    ("wide_first", "width_first"),
-    ("wide_first", "balanced"),
-)
 
 ENHANCED_STRATEGIES = (
     ("footprint_first", "row_first"),
@@ -43,7 +29,7 @@ ENHANCED_STRATEGIES = (
     ("light_first", "depth_first"),
 )
 
-OPTIMIZER_VERSION = "adaptive-layer-contact-v8"
+OPTIMIZER_VERSION = "extreme-point-beam-v9"
 
 
 def _candidate_positions(placements, strategy):
@@ -86,6 +72,20 @@ def _surface_contact_positions(placements, lorry, dimensions):
             for p in placements
         )
     )
+
+
+def _floor_contact_positions(placements, lorry, dimensions):
+    """Floor face alignments shared with the 3D extreme-point search."""
+    length, width, _ = dimensions
+    xs, ys = {0.0}, {0.0}
+    for item in placements:
+        xs.update((item["x"], item["x"] + item["placed_length"],
+                   item["x"] - length, item["x"] + item["placed_length"] - length))
+        ys.update((item["y"], item["y"] + item["placed_width"],
+                   item["y"] - width, item["y"] + item["placed_width"] - width))
+    return ((x, y, 0.0) for x in xs for y in ys
+            if 0 <= x <= float(lorry["internal_length"]) - length + 1e-9
+            and 0 <= y <= float(lorry["internal_width"]) - width + 1e-9)
 
 
 def gap_measurements(placements, lorry):
@@ -154,26 +154,6 @@ def _make_placement(box, position, dimensions):
         "sequence_number": 0,
         "loaded_weight": float(box["loaded_weight"]),
     }
-
-
-def _pack_baseline_once(lorry, boxes, order_strategy, position_strategy):
-    """Preserved original deterministic first-fit: canonical footprint only."""
-    placements = []
-    for box in _ordered_boxes(boxes, order_strategy):
-        placed = None
-        dimensions = (float(box["length"]), float(box["width"]), float(box["height"]))
-        for position in _candidate_positions(placements, position_strategy):
-            candidate = _make_placement(box, position, dimensions)
-            if (inside_lorry(candidate, lorry)
-                    and not any(boxes_overlap(candidate, existing) for existing in placements)
-                    and fully_supported(candidate, placements)
-                    and stack_loads_valid([*placements, candidate])):
-                placed = candidate
-                break
-        if placed is None:
-            return None
-        placements.append(placed)
-    return placements
 
 
 def _foundation_starts(lorry, boxes):
@@ -288,67 +268,85 @@ def _placement_score(candidate, placements, lorry, strategy, moments):
     return (round(cost, 9), round(far_x, 6), -round(contact, 6), *tie_breaker)
 
 
-def _legacy_fallback_score(candidate, placements, lorry, strategy, moments):
-    """Retain the old greedy ordering only when the new starts cannot complete."""
-    x, y, z = candidate["x"], candidate["y"], candidate["z"]
-    far_x = max(moments["far_x"], x + candidate["placed_length"])
-    far_y = max(moments["far_y"], y + candidate["placed_width"])
-    far_z = max(moments["far_z"], z + candidate["placed_height"])
-    envelope = far_x * far_y * far_z
-    contact = _contact_area(candidate, placements)
-    if strategy == "depth_first":
-        weight = moments["weight"] + float(candidate["loaded_weight"])
-        center_x = (moments["x_moment"] + (x + candidate["placed_length"]/2)*candidate["loaded_weight"])/weight
-        center_y = (moments["y_moment"] + (y + candidate["placed_width"]/2)*candidate["loaded_weight"])/weight
-        balance = abs(center_x - float(lorry["internal_length"])/2) + abs(center_y - float(lorry["internal_width"])/2)
-        return (round(z, 6), round(envelope, 6), round(balance, 6), -round(contact, 6), y, x)
-    return (round(z, 6), round(far_x, 6), round(x, 6), round(y, 6), -round(contact, 6))
+def _beam_extreme_points(lorry, boxes, order_strategy, position_strategy, deadline,
+                         *, initial=None, beam_width=3, order_window=2,
+                         placement_scorer=_placement_score,
+                         floor_projection_only=False):
+    """Bounded beam over legal orientations, supported heights and box order.
 
-
-def _pack_enhanced_once(lorry, boxes, order_strategy, position_strategy, deadline, project_faces=True, placement_scorer=_placement_score, initial_placements=None):
-    """Best-scored feasible placement for each box in one deterministic start."""
-    # Every search start owns its coordinates: finalising one candidate
-    # mirrors x in place, so sharing seed dictionaries corrupts other starts.
-    placements = [dict(p) for p in (initial_placements or [])]
-    seeded = {(p["order_id"], p["box_profile_id"], p["box_instance"]) for p in placements}
-    for box in _ordered_boxes(boxes, order_strategy):
-        if (int(box["order_id"]), int(box["box_profile_id"]), int(box["box_instance"])) in seeded:
-            continue
-        if perf_counter() >= deadline:
-            return None
-        moments = {
-            "weight": sum(float(p["loaded_weight"]) for p in placements),
-            "x_moment": sum((p["x"] + p["placed_length"] / 2) * p["loaded_weight"] for p in placements),
-            "y_moment": sum((p["y"] + p["placed_width"] / 2) * p["loaded_weight"] for p in placements),
-            "far_x": max((p["x"] + p["placed_length"] for p in placements), default=0.0),
-            "far_y": max((p["y"] + p["placed_width"] for p in placements), default=0.0),
-            "far_z": max((p["z"] + p["placed_height"] for p in placements), default=0.0),
-        }
-        best = None
-        best_score = None
-        for dimensions in orientations(box["length"], box["width"], box["height"]):
-            positions = set(_candidate_positions(placements, position_strategy))
-            if project_faces:
-                projected = _surface_contact_positions(placements, lorry, dimensions)
-                if placement_scorer is _legacy_fallback_score:
-                    positions.update(point for point in projected if point[2] == 0.0)
-                else:
-                    positions.update(projected)
-            for position in sorted(positions, key=lambda v:(v[2],v[0],v[1])):
-                if perf_counter() >= deadline:
-                    return None
-                candidate = _make_placement(box, position, dimensions)
-                if (inside_lorry(candidate, lorry)
-                        and not any(boxes_overlap(candidate, existing) for existing in placements)
-                        and fully_supported(candidate, placements)
-                        and stack_loads_valid([*placements, candidate])):
-                    score = placement_scorer(candidate, placements, lorry, position_strategy, moments)
-                    if best_score is None or score < best_score:
-                        best, best_score = candidate, score
-        if best is None:
-            return None
-        placements.append(best)
-    return placements
+    A width-one search is a complete deterministic beam member. Wider beams
+    keep alternate early choices so later boxes can repack those decisions.
+    Neither search bypasses the independent complete-plan validator.
+    """
+    ordered = _ordered_boxes(boxes, order_strategy)
+    seed = [dict(p) for p in (initial or [])]
+    seeded = {(p["order_id"], p["box_profile_id"], p["box_instance"]) for p in seed}
+    pending = tuple(i for i, b in enumerate(ordered)
+                    if (int(b["order_id"]), int(b["box_profile_id"]),
+                        int(b["box_instance"])) not in seeded)
+    beam = [(seed, pending, 0.0)]
+    visited = 0
+    for _ in range(len(pending)):
+        children = []
+        for placed, remaining, path_cost in beam:
+            moments = {
+                "weight": sum(float(p["loaded_weight"]) for p in placed),
+                "x_moment": sum((p["x"] + p["placed_length"] / 2) * p["loaded_weight"] for p in placed),
+                "y_moment": sum((p["y"] + p["placed_width"] / 2) * p["loaded_weight"] for p in placed),
+                "far_x": max((p["x"] + p["placed_length"] for p in placed), default=0.0),
+                "far_y": max((p["y"] + p["placed_width"] for p in placed), default=0.0),
+                "far_z": max((p["z"] + p["placed_height"] for p in placed), default=0.0),
+            }
+            shapes = set()
+            for index in remaining:
+                box = ordered[index]
+                shape = tuple(float(box[k]) for k in ("length", "width", "height", "loaded_weight"))
+                if shape in shapes:
+                    continue
+                shapes.add(shape)
+                if len(shapes) > order_window:
+                    break
+                choices = []
+                for dimensions in orientations(box["length"], box["width"], box["height"]):
+                    points = set(_candidate_positions(placed, position_strategy))
+                    projected = _surface_contact_positions(placed, lorry, dimensions)
+                    points.update(point for point in projected
+                                  if not floor_projection_only or point[2] == 0.0)
+                    for position in sorted(points, key=lambda value: (value[2], value[0], value[1])):
+                        if perf_counter() >= deadline:
+                            return [], visited
+                        candidate = _make_placement(box, position, dimensions)
+                        if (not inside_lorry(candidate, lorry)
+                                or any(boxes_overlap(candidate, p) for p in placed)
+                                or not fully_supported(candidate, placed)
+                                or not stack_loads_valid([*placed, candidate])):
+                            continue
+                        visited += 1
+                        quality = placement_scorer(candidate, placed, lorry,
+                                                   position_strategy, moments)
+                        choices.append((quality, candidate))
+                for quality, candidate in sorted(choices, key=lambda item: item[0])[:max(beam_width, 1)]:
+                    rest = tuple(i for i in remaining if i != index)
+                    # Keep the local placement score as the beam's path cost.
+                    # Complete arrangements are rescored with exact 3D gaps.
+                    children.append((path_cost + quality[0], [*placed, candidate], rest))
+        if not children:
+            return [], visited
+        children.sort(key=lambda item: item[0])
+        beam = []
+        seen = set()
+        for cost, placed, remaining in children:
+            geometry = tuple(sorted((p["x"], p["y"], p["z"], p["placed_length"],
+                                     p["placed_width"], p["placed_height"], p["loaded_weight"])
+                                    for p in placed))
+            signature = geometry, remaining
+            if signature in seen:
+                continue
+            seen.add(signature)
+            beam.append((placed, remaining, cost))
+            if len(beam) >= beam_width:
+                break
+    return [placed for placed, remaining, _ in beam if not remaining], visited
 
 
 def _compactness_score(placements, lorry):
@@ -442,8 +440,9 @@ def _failure(message, *, placements=None):
     return {"success": False, "message": message, "placements": placements or []}
 
 
-def generate_plan(lorry, boxes, *, time_limit_seconds=8.0, use_ml=True, refine=True):
-    """Compare multi-start scored layouts with the preserved verified baseline."""
+def generate_plan(lorry, boxes, *, time_limit_seconds=8.0, use_ml=True, refine=True,
+                  search_variant=0):
+    """Select a fully validated plan from bounded extreme-point beam searches."""
     started = perf_counter()
     boxes = list(boxes or [])
     if not boxes:
@@ -475,18 +474,33 @@ def generate_plan(lorry, boxes, *, time_limit_seconds=8.0, use_ml=True, refine=T
         for b in boxes
     }
     candidates = []
-    baseline_placements = None
-    baseline_score = None
-    baseline_attempts = 0
     search_budget = min(max(float(time_limit_seconds), 0.0), 8.0)
     deadline = started + search_budget
-    heuristic_deadline = deadline - min(1.5, search_budget * 0.25) if refine else deadline
+    heuristic_deadline = deadline - min(2.5, search_budget * 0.35) if refine else deadline
     enhanced_count = 0
     enhanced_attempts = 0
+    visited_nodes = 0
     timed_out = False
     from optimization.ml_ranker import rank_strategies
     strategies, ml_used = rank_strategies(lorry, boxes, ENHANCED_STRATEGIES) if use_ml else (ENHANCED_STRATEGIES, False)
-    for foundation in _foundation_starts(lorry, boxes):
+    if search_variant:
+        shift = int(search_variant) % len(strategies)
+        strategies = (*strategies[shift:], *strategies[:shift])
+    def retain(alternatives, method, ordering, positioning):
+        nonlocal enhanced_count
+        for layout in alternatives:
+            candidate = [dict(p) for p in layout]
+            _finalise_deep_loading_sequence(candidate, lorry)
+            if validate_plan(candidate, lorry, total_weight, expected_boxes=boxes)[0]:
+                enhanced_count += 1
+                candidates.append((_compactness_score(candidate, lorry), method,
+                                   ordering, positioning, candidate))
+
+    foundations = _foundation_starts(lorry, boxes)
+    if search_variant and foundations:
+        shift = int(search_variant) % len(foundations)
+        foundations = foundations[shift:] + foundations[:shift]
+    for foundation in foundations:
         if perf_counter() >= heuristic_deadline:
             break
         foundation_end = max(p["x"] + p["placed_length"] for p in foundation)
@@ -498,94 +512,89 @@ def generate_plan(lorry, boxes, *, time_limit_seconds=8.0, use_ml=True, refine=T
             # and cumulative stack capacity are checked before this score.
             return (ordinary + 2.0*beyond/foundation_end - 0.5*(candidate["z"] > 0),
                     candidate["x"], candidate["y"])
-        for scorer in (_placement_score, foundation_score):
+        for scorer in (_placement_score,):
             if perf_counter() >= heuristic_deadline:
                 break
-            candidate = _pack_enhanced_once(
+            enhanced_attempts += 1
+            alternatives, nodes = _beam_extreme_points(
                 lorry, boxes, "footprint_first", "contact_first", heuristic_deadline,
-                placement_scorer=scorer, initial_placements=foundation,
+                placement_scorer=scorer, initial=foundation,
+                beam_width=1, order_window=1,
             )
-            if candidate:
-                _finalise_deep_loading_sequence(candidate, lorry)
-                if validate_plan(candidate, lorry, total_weight, expected_boxes=boxes)[0]:
-                    enhanced_count += 1
-                    candidates.append((_compactness_score(candidate, lorry), "enhanced-foundation",
-                                       "footprint-first", "contact-first", candidate))
+            visited_nodes += nodes
+            retain(alternatives, "extreme-point-foundation", "footprint-first", "contact-first")
+    # Wider beam changes early order/orientation decisions rather than merely
+    # replaying the same completed arrangement.
+    for seed in [[], *foundations[:2]]:
+        if perf_counter() >= heuristic_deadline:
+            break
+        enhanced_attempts += 1
+        alternatives, nodes = _beam_extreme_points(
+            lorry, boxes, "footprint_first", "contact_first", heuristic_deadline,
+            initial=seed, beam_width=3, order_window=2,
+        )
+        visited_nodes += nodes
+        retain(alternatives, "extreme-point-beam", "adaptive-order", "contact-first")
+
+    for foundation in foundations:
+        if perf_counter() >= heuristic_deadline:
+            break
+        foundation_end = max(p["x"] + p["placed_length"] for p in foundation)
+        enhanced_attempts += 1
+        alternatives, nodes = _beam_extreme_points(
+            lorry, boxes, "footprint_first", "contact_first", heuristic_deadline,
+            initial=foundation, beam_width=1, order_window=1,
+            placement_scorer=foundation_score,
+        )
+        visited_nodes += nodes
+        retain(alternatives, "extreme-point-foundation", "footprint-first", "contact-first")
+
     for order_strategy, position_strategy in strategies:
         if perf_counter() >= heuristic_deadline:
             timed_out = True
             break
         enhanced_attempts += 1
-        candidate = _pack_enhanced_once(lorry, boxes, order_strategy, position_strategy, heuristic_deadline)
-        if candidate is None:
-            timed_out = perf_counter() >= heuristic_deadline
-            if timed_out:
-                break
-            continue
-        _finalise_deep_loading_sequence(candidate, lorry)
-        valid, _ = validate_plan(candidate, lorry, total_weight, expected_boxes=boxes)
-        if valid:
-            enhanced_count += 1
-            candidates.append((_compactness_score(candidate, lorry), "enhanced", order_strategy, position_strategy, candidate))
-            # Compare the opposite lateral row direction at the same scale.
-            mirrored = [dict(p, y=float(lorry["internal_width"])-p["y"]-p["placed_width"]) for p in candidate]
-            mirrored.sort(key=loading_sequence_key)
-            for number, p in enumerate(mirrored, 1):
-                p["sequence_number"] = number
-            if validate_plan(mirrored, lorry, total_weight, expected_boxes=boxes)[0]:
-                candidates.append((_compactness_score(mirrored, lorry), "enhanced", order_strategy, position_strategy, mirrored))
+        alternatives, nodes = _beam_extreme_points(
+            lorry, boxes, order_strategy, position_strategy, heuristic_deadline,
+            beam_width=1, order_window=1,
+        )
+        visited_nodes += nodes
+        retain(alternatives, "extreme-point-start", order_strategy, position_strategy)
 
-    # A finite floor bias supplies a distinct complete candidate when the
-    # contact-focused starts stack themselves into a dead end.
-    if not enhanced_count and perf_counter() < heuristic_deadline:
-        for order_strategy in ("footprint_first", "largest_first"):
-            candidate = _pack_enhanced_once(lorry, boxes, order_strategy, "floor_conservative", heuristic_deadline)
-            if candidate:
-                _finalise_deep_loading_sequence(candidate, lorry)
-                if validate_plan(candidate, lorry, total_weight, expected_boxes=boxes)[0]:
-                    enhanced_count += 1
-                    candidates.append((_compactness_score(candidate, lorry), "enhanced", order_strategy, "floor_conservative", candidate))
+    backtracking_stats = {"backtracking_nodes": visited_nodes,
+                          "backtracking_complete": enhanced_count}
 
-    # The original pass is cheap and remains a validated fallback/comparator,
-    # but never consumes the enhanced search's reserved time up front.
-    for order_strategy, position_strategy in BASELINE_STRATEGIES:
-        baseline_attempts += 1
-        candidate = _pack_baseline_once(lorry, boxes, order_strategy, position_strategy)
-        if candidate:
-            _finalise_deep_loading_sequence(candidate, lorry)
-            if validate_plan(candidate, lorry, total_weight, expected_boxes=boxes)[0]:
-                baseline_placements = candidate
-                baseline_score = _compactness_score(candidate, lorry)
-                candidates.append((baseline_score, "baseline", order_strategy, position_strategy, candidate))
-                break
-
-    if not enhanced_count and perf_counter() < deadline:
-        # A historical greedy pass is a comparison/fallback candidate only.
-        # It never displaces an enhanced result with a better v7 score.
-        for ordering in ("footprint_first", "largest_first"):
+    if not candidates and perf_counter() < deadline:
+        # A tight truck may need a different beam objective before the
+        # compactness starts can produce any complete candidate.
+        def feasibility_score(candidate, placed, truck, strategy, moments):
+            x, y, z = candidate["x"], candidate["y"], candidate["z"]
+            far_x = max(moments["far_x"], x + candidate["placed_length"])
+            far_y = max(moments["far_y"], y + candidate["placed_width"])
+            far_z = max(moments["far_z"], z + candidate["placed_height"])
+            contact = _contact_area(candidate, placed)
+            envelope = far_x * far_y * far_z
+            weight = moments["weight"] + candidate["loaded_weight"]
+            center_x = (moments["x_moment"] + (x + candidate["placed_length"] / 2) * candidate["loaded_weight"]) / weight
+            center_y = (moments["y_moment"] + (y + candidate["placed_width"] / 2) * candidate["loaded_weight"]) / weight
+            balance = abs(center_x - float(truck["internal_length"]) / 2) + abs(center_y - float(truck["internal_width"]) / 2)
+            return (round(z, 6), round(envelope, 6), round(balance, 6), -round(contact, 6), y, x)
+        for order_strategy, position_strategy in strategies:
             if perf_counter() >= deadline:
+                timed_out = True
                 break
-            candidate = _pack_enhanced_once(
-                lorry, boxes, ordering, "depth_first", deadline,
-                placement_scorer=_legacy_fallback_score,
+            enhanced_attempts += 1
+            alternatives, nodes = _beam_extreme_points(
+                lorry, boxes, order_strategy, position_strategy, deadline,
+                beam_width=1, order_window=1, placement_scorer=feasibility_score,
+                floor_projection_only=True,
             )
-            if candidate:
-                _finalise_deep_loading_sequence(candidate, lorry)
-                if validate_plan(candidate, lorry, total_weight, expected_boxes=boxes)[0]:
-                    candidates.append((_compactness_score(candidate, lorry), "validated-legacy-fallback", ordering, "depth_first", candidate))
-
-    backtracking_stats = {"backtracking_nodes": 0, "backtracking_complete": 0}
-    if refine and perf_counter() < deadline:
-        from optimization.backtracking import repack
-        alternatives, backtracking_stats = repack(
-            lorry, boxes, _compactness_score, min(deadline, perf_counter()+1.8))
-        for alternative in alternatives:
-            candidates.append((_compactness_score(alternative,lorry), "beam-repacking",
-                               "adaptive-order", "face-contact", alternative))
-
+            visited_nodes += nodes
+            retain(alternatives, "extreme-point-feasibility", order_strategy,
+                   position_strategy)
     if not candidates:
-        if timed_out:
-            reason = "The enhanced search reached its time limit and no complete baseline layout passed validation."
+        if perf_counter() >= deadline:
+            reason = "The bounded search reached its time limit before finding a complete safe arrangement."
         else:
             reason = "No complete safe arrangement was found within the bounded search. Choose a larger lorry or split the orders. This search does not prove that every possible arrangement is impossible."
         return _failure(reason)
@@ -617,6 +626,7 @@ def generate_plan(lorry, boxes, *, time_limit_seconds=8.0, use_ml=True, refine=T
     weight_utilization = utilization_percent(total_weight, float(lorry["max_weight"]))
     center_x, center_y = center_of_mass_xy(placements)
     elapsed = perf_counter() - started
+    timed_out = perf_counter() >= deadline
     cavity_metrics = internal_gaps(placements, include_regions=True)
     logging.getLogger(__name__).info(
         "optimizer=%s ml_inference=%s selected=%s/%s/%s seconds=%.4f internal_gap_cm3=%s layer_clearance_cm2=%s isolated=%s",
@@ -625,9 +635,7 @@ def generate_plan(lorry, boxes, *, time_limit_seconds=8.0, use_ml=True, refine=T
         cavity_metrics["internal_gap_volume_cm3"], layer_clearance_area(placements),
         isolated_box_count(placements),
     )
-    if method == "baseline" and timed_out:
-        message = "Enhanced search reached its time limit; the original baseline layout passed independent validation and was selected."
-    elif timed_out:
+    if timed_out:
         message = "Search reached its time limit; the best complete arrangement found passed independent validation."
     else:
         message = "Best complete loading arrangement selected from the validated alternatives."
@@ -661,15 +669,12 @@ def generate_plan(lorry, boxes, *, time_limit_seconds=8.0, use_ml=True, refine=T
             "center_of_mass_x": center_x,
             "center_of_mass_y": center_y,
             "optimizer_strategy": f"{method} / {order_strategy.replace('_', '-')} / {position_strategy.replace('_', '-')}",
-            "search_method": "trained ridge strategy ranking with validated geometric search" if ml_used else "deterministic multi-start geometric heuristic fallback",
+            "search_method": "trained strategy ranking with validated extreme-point beam search" if ml_used else "deterministic multi-start extreme-point beam search",
             "ml_inference_used": ml_used,
             "ml_model_version": 1 if ml_used else None,
             "first_search_strategy": list(strategies[0]),
-            "baseline_candidate_valid": baseline_placements is not None,
-            "baseline_score": baseline_score,
             "selected_score": score,
             "enhanced_candidates_validated": enhanced_count,
-            "baseline_strategies_evaluated": baseline_attempts,
             "enhanced_strategies_evaluated": enhanced_attempts,
             "search_timed_out": timed_out,
             "optimization_seconds": elapsed,

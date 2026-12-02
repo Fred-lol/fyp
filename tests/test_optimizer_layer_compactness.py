@@ -126,6 +126,11 @@ def test_current_mixed_box_dimensions_reduce_enclosed_clearance_for_two_lorry_si
                              sum(b["loaded_weight"] for b in boxes),
                              expected_boxes=boxes)[0]
         assert result["metrics"]["internal_gap_volume_cm3"] < maximum_gap
+        if length == 472.4:
+            # The validated v8 arrangement on these same dimensions had
+            # 8,023.25 cm² layer clearance and 448 cm occupied depth.
+            assert result["metrics"]["layer_clearance_area_cm2"] < 8023.25
+            assert result["metrics"]["occupied_length_cm"] < 448.0
 
 
 def test_h1_saved_plan_repack_reduces_clearance_and_stacking_safely():

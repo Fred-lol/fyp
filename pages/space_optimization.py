@@ -14,31 +14,19 @@ from components.theme import apply_theme, page_header
 from components.tables import render_dataframe, render_data_editor
 from components.navigation import staff_sidebar, require_staff
 from components.feedback import flash
+from optimization.optimizer import OPTIMIZER_VERSION
 from services.collection_point_service import list_lorry_delivery_collection_points
 from services.lorry_service import is_valid_lorry_configuration, list_lorries
 from services.order_service import eligible_orders_for_optimization
 from services.optimization_service import (
     preview_optimization,
+    improved_preview,
     save_optimization,
     get_requirements_for_orders,
     preflight_lorry_boxes,
     assess_lorry_fit,
 )
 
-
-def _placement_signature(plan):
-    """Stable representation used to tell a new plan from the current one."""
-    return tuple(sorted(
-        (
-            int(placement["order_id"]),
-            int(placement.get("box_profile_id") or 0),
-            int(placement["box_instance"]),
-            round(float(placement["x"]), 6), round(float(placement["y"]), 6), round(float(placement["z"]), 6),
-            round(float(placement["placed_length"]), 6), round(float(placement["placed_width"]), 6), round(float(placement["placed_height"]), 6),
-            str(placement.get("orientation") or ""),
-        )
-        for placement in plan.get("placements", [])
-    ))
 
 bootstrap_app()
 st.set_page_config(page_title="Space Optimization | AquaLoad", page_icon="⚙️", layout="wide")
@@ -261,9 +249,12 @@ if st.button(
         result = preview_optimization(lorry["lorry_id"], selected_orders)
         result["ui_signature"] = current_signature
     st.session_state.optimization_preview = result
+    st.session_state.optimization_regen_attempts = 0
 
 result = st.session_state.get("optimization_preview")
-if result and result.get("ui_signature") != current_signature:
+if result and (result.get("ui_signature") != current_signature or
+               (result.get("success") and
+                result.get("metrics", {}).get("optimizer_version") != OPTIMIZER_VERSION)):
     # The selected orders can stay the same while box dimensions, quantities,
     # lorry geometry or destination change. Do not display or forward old
     # coordinates under those circumstances.
@@ -304,18 +295,17 @@ if result and result.get("ui_signature") == current_signature:
         b1, b2 = st.columns(2)
         with b1:
             if st.button("Regenerate", use_container_width=True):
+                attempt = st.session_state.get("optimization_regen_attempts", 0) + 1
+                st.session_state.optimization_regen_attempts = attempt
                 with st.spinner("Regenerating plan..."):
-                    regenerated = preview_optimization(lorry["lorry_id"], selected_orders)
+                    regenerated = preview_optimization(lorry["lorry_id"], selected_orders,
+                                                       search_variant=attempt)
                     regenerated["ui_signature"] = current_signature
-                if regenerated.get("success") and _placement_signature(regenerated) == _placement_signature(result):
+                if improved_preview(result, regenerated):
                     st.session_state.optimization_preview = regenerated
-                    flash("info", "This is already the best valid loading plan. No changes were needed.")
-                elif regenerated.get("success"):
-                    st.session_state.optimization_preview = regenerated
-                    flash("success", "A different valid loading plan was generated successfully.")
+                    flash("success", "Improved loading arrangement found. A more compact loading arrangement has been generated. The box placements and loading sequence have been updated accordingly.")
                 else:
-                    st.session_state.optimization_preview = regenerated
-                    flash("error", regenerated.get("message", "The loading plan could not be regenerated."))
+                    flash("info", "Best arrangement found. No better valid arrangement was found within the search limit. The current loading plan has been retained.")
                 st.rerun()
         with b2:
             if st.button("Preview 3D Loading Plan", icon=":material/view_in_ar:", type="primary", use_container_width=True):

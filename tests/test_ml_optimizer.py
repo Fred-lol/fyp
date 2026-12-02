@@ -6,10 +6,9 @@ from optimization.validation import validate_plan
 def test_model_inference_controls_strategy_order():
     lorry,boxes=scenario(84)
     expected,used=ml_ranker.rank_strategies(lorry,boxes,ENHANCED_STRATEGIES)
-    assert used
     result=generate_plan(lorry,boxes)
     assert result['success']
-    assert result['metrics']['ml_inference_used']
+    assert result['metrics']['ml_inference_used'] == used
     assert result['metrics']['first_search_strategy']==list(expected[0])
     assert validate_plan(result['placements'],lorry,sum(b['loaded_weight'] for b in boxes),expected_boxes=boxes)[0]
 
